@@ -18,7 +18,6 @@ Key concepts implemented:
 
 from __future__ import annotations
 
-import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import Optional

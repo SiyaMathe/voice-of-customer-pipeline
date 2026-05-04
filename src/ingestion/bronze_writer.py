@@ -17,11 +17,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from src.utils.config_loader import ConfigLoader
 
 
 class BronzeWriter:

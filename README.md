@@ -9,10 +9,48 @@
 ![CI](https://img.shields.io/badge/CI%2FCD-GitHub_Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
 ![Tests](https://img.shields.io/badge/Tests-pytest-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white)
 
-**Enterprise-grade data engineering pipeline processing 1.2M+ Amazon Reviews**  
+**Production-validated data engineering pipeline — 701,528 Amazon reviews processed end-to-end**  
 *Medallion Architecture · Delta Lake · Idempotent Upserts · Automated Data Quality · Full Data Lineage*
 
+
 </div>
+
+---
+
+
+## ✅ Verified Pipeline Run
+
+> This pipeline has been fully executed locally against real production data.  
+> Results below are from batch `03b502b24cee418e80ec6f11cf9bb3d3` — 2026-05-04.
+
+```
+Bronze ingested : 701,528 records   (47s)
+Silver upserted : 701,528 records   (52s)  ← idempotent MERGE INTO, 0 duplicates
+Quality gate    : 5/5 checks passed (37s)  ← pipeline halts on any ERROR failure
+Gold (daily)    :   5,170 rows     (143s)  ← daily_sentiment_by_category
+Gold (health)   : 141,973 products         ← product_health_scores
+Quarantine      :       0 records          ← 100% schema-valid data
+Total wall time :    ~9m 42s (single local machine, Spark 3.5.3)
+```
+
+**Audit log — permanently queryable by batch_id:**
+
+| Step | Status | Records | Duration |
+|---|---|---|---|
+| BRONZE_INGEST | SUCCESS | 701,528 | 47s |
+| SILVER_TRANSFORM | SUCCESS | 701,528 | 52s |
+| QUALITY_GATE_SILVER | SUCCESS | — | 37s |
+| GOLD_TRANSFORM | SUCCESS | 147,143 | 109s |
+| PIPELINE_END | SUCCESS | — | 0s |
+
+**Lineage graph — 4 hops, fully recorded in `audit.data_lineage`:**
+```
+raw/amazon_reviews_parquet
+    → bronze/amazon_reviews           [BronzeWriter      | 701,528 → 701,528]
+    → silver/amazon_reviews_cleaned   [SilverTransformer  | 701,528 → 701,528]
+    → gold/daily_sentiment_by_category [GoldTransformer   | 701,528 →   5,170]
+    → gold/product_health_scores       [GoldTransformer   | 701,528 → 141,973]
+```
 
 ---
 
@@ -21,18 +59,19 @@
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                     McAuley-Lab Amazon Reviews 2023                       │
-│                     All_Beauty · 1.2M+ records · Parquet                  │
+│               All_Beauty · 701,528 validated records · Parquet            │
 └───────────────────────────────┬──────────────────────────────────────────┘
                                 │
                     ┌───────────▼───────────┐
-                    │   Schema Enforcement   │ ← Quarantine poison records
-                    │   AmazonReviewsLoader  │   to audit.quarantine_records
-                    └───────────┬───────────┘
-                                │  _source_file, _ingestion_timestamp, _batch_id
+                    │   Schema-Resilient     │  Runtime type detection:
+                    │   AmazonReviewsLoader  │  INT64 rating  → double cast
+                    │   + Quarantine Routing │  TIMESTAMP_NTZ → epoch ms
+                    └───────────┬───────────┘  parent_asin   → asin normalise
+                                │  _source_file · _ingestion_timestamp · _batch_id
                     ┌───────────▼───────────┐
-                    │       BRONZE           │ Immutable · Append-only
-                    │   Delta Lakehouse      │ Partitioned by ingest_date
-                    │   Time Travel enabled  │ Version history retained 30d
+                    │       BRONZE           │  Immutable · Append-only
+                    │   Delta Lakehouse      │  Partitioned by ingest_date
+                    │   Time Travel enabled  │  Version history: 30 days
                     └───────────┬───────────┘
                                 │
               ┌─────────────────▼─────────────────┐
@@ -43,42 +82,43 @@
               │  └──────────────┬──────────────┘   │  whitespace normalise
               │                 │                   │
               │  ┌─────────────▼──────────────┐   │
-              │  │  Salted Broadcast Join       │   │  Skew mitigation on `asin`
-              │  │  with Product Metadata       │   │  50-bucket salting +
+              │  │  Salted Broadcast Join       │   │  Skew mitigation on asin
+              │  │  with Product Metadata       │   │  Adaptive bucket sizing +
               │  └──────────────┬──────────────┘   │  zero-shuffle broadcast
               │                 │                   │
               │  ┌─────────────▼──────────────┐   │
-              │  │  Feature Engineering         │   │  sentiment_score, review_date,
-              │  │  + Lineage Injection         │   │  review_length, is_verified_int
-              │  └─────────────────────────────┘   │
+              │  │  Feature Engineering         │   │  sentiment_score, review_date
+              │  │  + Checkpoint + Lineage      │   │  review_length, is_verified_int
+              │  └─────────────────────────────┘   │  df.checkpoint() → plan reset
               └─────────────────┬─────────────────┘
                                 │  Idempotent MERGE INTO
                     ┌───────────▼───────────┐      (asin + user_id + timestamp)
-                    │       SILVER           │ Cleaned · Enriched · Lineage-tagged
-                    │   Delta Lakehouse      │ No duplicates · Exactly-once writes
+                    │       SILVER           │  Cleaned · Enriched · Lineage-tagged
+                    │   Delta Lakehouse      │  No duplicates · Exactly-once writes
                     └───────┬───────┬───────┘
                             │       │
-              ┌─────────────▼─┐  ┌─▼─────────────────┐
-              │  Data Quality  │  │   GoldTransformer   │
-              │  Gate (ERROR   │  │  Window Functions   │
-              │  halts pipeline│  │  90d rolling avg    │
-              └───────────────┘  │  30d review velocity │
-                                 └──┬──────────┬────────┘
-                          ┌─────────▼──┐  ┌────▼──────────────┐
-                          │GOLD: Daily │  │GOLD: Product      │
-                          │Sentiment   │  │Health Scores      │
-                          │by Category │  │(composite score)  │
-                          └─────────────┘  └───────────────────┘
+              ┌─────────────▼─┐  ┌─▼──────────────────┐
+              │  Data Quality  │  │   GoldTransformer    │
+              │  Gate — 5/5   │  │   Window Functions   │
+              │  checks passed │  │   90d rolling avg    │
+              └───────────────┘  │   30d review velocity │
+                                 └──┬──────────┬─────────┘
+                          ┌─────────▼──┐  ┌────▼───────────────┐
+                          │GOLD: Daily │  │GOLD: Product       │
+                          │Sentiment   │  │Health Scores       │
+                          │5,170 rows  │  │141,973 products    │
+                          └────────────┘  └────────────────────┘
                                 │                    │
                           ┌─────▼────────────────────▼──────┐
                           │   Power BI · Downstream ML       │
                           │   Analytical Platforms           │
                           └──────────────────────────────────┘
 
-  Audit trail → audit.job_run_log     (every step, every run)
-  Lineage graph → audit.data_lineage  (full hop-by-hop traceability)
-  Quarantine → audit.quarantine_records
+  Audit trail   → audit.job_run_log        (every step, every run, permanent)
+  Lineage graph → audit.data_lineage       (full hop-by-hop traceability)
+  Quarantine    → audit.quarantine_records (schema-violating records isolated)
 ```
+
 
 ---
 
@@ -88,42 +128,48 @@
 voice_of_customer_pipeline/
 │
 ├── config/
-│   └── pipeline_config.yaml          # ← ALL pipeline behaviour driven from here
-│                                     #   No hardcoded paths, schemas, or thresholds
+│   └── pipeline_config.yaml          # ALL pipeline behaviour driven from here.
+│                                     # No hardcoded paths, schemas, or thresholds
+│                                     # anywhere in the codebase.
 │
 ├── notebooks/
-│   └── 01_voc_pipeline_main.ipynb    # ← Main orchestration layer (Databricks/Jupyter)
-│                                     #   Clean cells, no business logic
+│   ├── 01_voc_pipeline_main.ipynb    # Main orchestration layer (Databricks/Jupyter)
+│   │                                 # Clean cells — zero business logic
+│   └── pipeline_run_evaluation.md    # Comprehensive cell-by-cell run analysis
 │
-├── src/                              # ← Modular library (unit-testable, version-controlled)
-│   ├── base.py                       #   Abstract interfaces (BaseLoader, BaseTransformer)
+├── src/                              # Modular library — unit-testable, version-controlled
+│   ├── base.py                       # Abstract interfaces: BaseLoader, BaseTransformer
+│   │                                 # BaseTransformer auto-injects 6 lineage columns
 │   ├── ingestion/
-│   │   ├── loader.py                 #   AmazonReviewsLoader + ProductMetadataLoader
-│   │   └── bronze_writer.py          #   Append-only Bronze Delta writer
+│   │   ├── loader.py                 # AmazonReviewsLoader (schema-resilient, quarantine)
+│   │   │                            # ProductMetadataLoader (pandas bridge, dedup cols)
+│   │   └── bronze_writer.py          # Append-only Bronze Delta writer + time travel
 │   ├── processing/
-│   │   ├── silver_transformer.py     #   Salting · Broadcast Join · MERGE INTO
-│   │   └── gold_transformer.py       #   Window aggregations · Business metrics
+│   │   ├── silver_transformer.py     # Salting · Broadcast Join · Checkpoint · MERGE INTO
+│   │   └── gold_transformer.py       # Window aggregations · Composite health score
 │   ├── quality/
-│   │   └── validator.py              #   Automated data quality contracts
+│   │   └── validator.py              # Automated data contracts (Great Expectations style)
 │   ├── lineage/
-│   │   └── tracker.py                #   Data lineage graph recorder
+│   │   └── tracker.py                # Hop-by-hop lineage graph recorder
 │   └── utils/
-│       ├── config_loader.py          #   YAML config loader + validation
-│       ├── spark_session.py          #   Config-driven SparkSession factory
-│       └── logger.py                 #   Dual-output audit logger (console + Delta)
+│       ├── config_loader.py          # YAML loader + _project_root path injection
+│       ├── spark_session.py          # Config-driven SparkSession factory (-Xss4m fix)
+│       └── logger.py                 # Dual-output audit logger (console + Delta table)
 │
 ├── tests/
 │   ├── test_processing/
-│   │   └── test_silver_transformer.py
+│   │   └── test_silver_transformer.py  # 14 tests: text norm, features, lineage cols
 │   └── test_quality/
-│       └── test_validator.py
+│       └── test_validator.py           # 5 tests: pass/fail/warning contract behaviour
 │
 ├── docs/
 │   └── data_acquisition.md           # Dataset download instructions
 │
-├── .github/workflows/ci.yml          # GitHub Actions: lint → test → validate
+├── .github/workflows/ci.yml          # Lint → Unit Tests → Config Validation on every PR
 └── requirements.txt
 ```
+
+
 
 ---
 
@@ -131,30 +177,199 @@ voice_of_customer_pipeline/
 
 | Pattern | Implementation | File |
 |---|---|---|
-| **Metadata-Driven Ingestion** | All behaviour from YAML config — zero hardcoding | `config/pipeline_config.yaml` |
+| **Metadata-Driven Ingestion** | All behaviour from YAML config — zero hardcoding in code | `config/pipeline_config.yaml` |
+| **Schema-Resilient Loading** | Runtime dtype detection; post-read casting (INT64, TIMESTAMP_NTZ) | `src/ingestion/loader.py` |
 | **Schema Enforcement + Quarantine** | Invalid rows routed to `audit.quarantine_records` instead of crashing | `src/ingestion/loader.py` |
-| **Salting for Skew Mitigation** | 50-bucket salt on `asin` distributes skewed join load evenly | `src/processing/silver_transformer.py` |
-| **Broadcast Join** | Product metadata (<10MB) broadcast to eliminate shuffle entirely | `src/processing/silver_transformer.py` |
-| **Idempotent MERGE INTO** | Run pipeline twice → same result (no duplicates) | `src/processing/silver_transformer.py` |
-| **Interface-Based Design** | `BaseLoader` + `BaseTransformer` ABCs — swap storage without changing notebook | `src/base.py` |
-| **Automatic Lineage Injection** | All 6 lineage columns attached by `BaseTransformer` at every hop | `src/base.py` |
-| **Data Quality Contracts** | Pipeline halts on ERROR-severity failures before writing to Gold | `src/quality/validator.py` |
-| **Structured Audit Logging** | Every step written to `audit.job_run_log` Delta table | `src/utils/logger.py` |
-| **Data Lineage Graph** | Full hop-by-hop lineage in `audit.data_lineage` (Azure Purview compatible) | `src/lineage/tracker.py` |
-| **Delta Time Travel** | Query Bronze table at any historical version to debug data issues | `notebooks/01_voc_pipeline_main.ipynb` |
-| **Window Function Aggregations** | 90d rolling sentiment + 30d review velocity without costly groupBy | `src/processing/gold_transformer.py` |
-| **Partition Tuning** | `shuffle_partitions=400` calculated for ~128MB per partition at 1M+ records | `config/pipeline_config.yaml` |
-| **Adaptive Query Execution** | AQE enabled for dynamic optimisation of skewed joins | `src/utils/spark_session.py` |
-| **Hybrid Notebook-Library** | Notebook as clean orchestrator; all logic in unit-testable `src/` | Architecture-wide |
-| **CI/CD Pipeline** | Lint → Unit Tests → Config Validation on every PR | `.github/workflows/ci.yml` |
+| **Pandas Bridge Pattern** | Duplicate-column Parquet files read via pandas to bypass JVM rejection | `src/ingestion/loader.py` |
+| **Salting for Skew Mitigation** | Adaptive bucket salt on `asin` — 5 local, 50 on Databricks | `src/processing/silver_transformer.py` |
+| **Broadcast Join** | Product metadata broadcast to eliminate shuffle entirely | `src/processing/silver_transformer.py` |
+| **Query Plan Checkpointing** | `df.checkpoint(eager=True)` truncates deep plan before Delta write | `src/processing/silver_transformer.py` |
+| **Idempotent MERGE INTO** | Run pipeline twice → identical result, zero duplicates | `src/processing/silver_transformer.py` |
+| **Interface-Based Design** | `BaseLoader` + `BaseTransformer` ABCs — swap storage without touching notebook | `src/base.py` |
+| **Automatic Lineage Injection** | 6 lineage columns auto-attached by `BaseTransformer` at every hop | `src/base.py` |
+| **Data Quality Contracts** | Pipeline halts on ERROR-severity failures; Gold never sees bad data | `src/quality/validator.py` |
+| **Structured Audit Logging** | Every step written to `audit.job_run_log` Delta table permanently | `src/utils/logger.py` |
+| **Data Lineage Graph** | Full hop-by-hop lineage in `audit.data_lineage` (Purview compatible) | `src/lineage/tracker.py` |
+| **Delta Time Travel** | Bronze version history queryable; `versionAsOf=0` confirmed working | `notebooks/01_voc_pipeline_main.ipynb` |
+| **Window Function Aggregations** | 90d rolling sentiment + 30d review velocity without full groupBy shuffle | `src/processing/gold_transformer.py` |
+| **Partition Tuning** | `shuffle_partitions=400` for ~128MB/partition at 700K+ records | `config/pipeline_config.yaml` |
+| **Adaptive Query Execution** | AQE enabled for dynamic skew join optimisation | `src/utils/spark_session.py` |
+| **Project-Root Path Injection** | `ConfigLoader` injects `_project_root` so all paths resolve from any working directory | `src/utils/config_loader.py` |
+| **Hybrid Notebook-Library** | Notebook is a clean orchestrator; all logic lives in unit-testable `src/` | Architecture-wide |
+| **CI/CD Pipeline** | Lint (ruff) → Unit Tests (pytest + coverage) → Config Validation on every PR | `.github/workflows/ci.yml` |
+
 
 ---
+
+## 🐛 Production Bugs Encountered & Resolved
+
+This pipeline was developed iteratively against the real McAuley-Lab Amazon Reviews 2023 dataset. Every issue below was encountered during live execution and resolved with a production-grade engineering solution — not a workaround.
+
+---
+
+### Bug 1 — `rating` stored as INT64, not double
+**Error:** `Parquet column cannot be converted: [rating] Expected: double, Found: INT64`
+
+**Root cause:** The Amazon Reviews 2023 Parquet file physically stores `rating` as `INT64`. Passing `DoubleType()` as an enforced schema at read time causes Spark\'s vectorised Parquet reader to fail at scan time — it cannot coerce `INT64 → double` at the JVM level.
+
+**Fix:** Remove `.schema()` enforcement at read time. Read with schema inference, then cast `rating` to double post-read.
+```python
+df_raw = spark.read.parquet(source_path)
+df_raw = df_raw.withColumn("rating", F.col("rating").cast("double"))
+```
+
+---
+
+### Bug 2 — `timestamp` stored as TIMESTAMP_NTZ, not long
+**Error:** `Cannot resolve "CAST(timestamp AS BIGINT)": cannot cast "TIMESTAMP_NTZ" to "BIGINT"`
+
+**Root cause:** The dataset stores `timestamp` as `TIMESTAMP_NTZ`. Spark has a hard rule — `TIMESTAMP_NTZ → BIGINT` is not a valid direct cast.
+
+**Fix:** Runtime dtype introspection. If the column is a timestamp type, use `unix_timestamp()` to extract epoch seconds then multiply by 1000 for milliseconds.
+```python
+ts_type = str(dict(df_raw.dtypes).get("timestamp", ""))
+if "timestamp" in ts_type.lower():
+    df_raw = df_raw.withColumn(
+        "timestamp",
+        (F.unix_timestamp(F.col("timestamp")) * 1000).cast("long"),
+    )
+```
+
+---
+
+### Bug 3 — Duplicate column names in metadata Parquet
+**Error:** `AnalysisException: [COLUMN_ALREADY_EXISTS] The column "assembly required" already exists`
+
+**Root cause:** The metadata Parquet file physically contains duplicate column names. Spark\'s JVM Parquet scanner rejects the file before returning a DataFrame — the error fires inside `spark.read.parquet()` before any Python code runs.
+
+**Fix:** Pandas bridge pattern. pandas\' pyarrow-backed reader does not enforce unique column names. Read via pandas, de-duplicate and sanitise to snake_case, then convert to Spark.
+```python
+pdf = pd.read_parquet(source_path)
+# De-duplicate columns, sanitise to snake_case, select needed cols only
+df = spark.createDataFrame(pdf)
+```
+
+---
+
+### Bug 4 — Metadata join key `asin` absent from metadata file
+**Error:** `[UNRESOLVED_USING_COLUMN_FOR_JOIN] USING column "asin" cannot be resolved on the right side`
+
+**Root cause:** The All_Beauty metadata export uses `parent_asin` as its primary product identifier, not `asin`. The column the Silver join depended on did not exist after loading.
+
+**Fix:** Runtime join key normalisation. If only `parent_asin` exists, rename it to `asin`. If `asin` is still missing after all normalisation attempts, skip the join entirely and fill metadata columns with nulls rather than crashing.
+```python
+if "asin" not in pdf.columns and "parent_asin" in pdf.columns:
+    pdf = pdf.rename(columns={"parent_asin": "asin"})
+```
+
+---
+
+### Bug 5 — Ambiguous `_source_file` reference after broadcast join
+**Error:** `[AMBIGUOUS_REFERENCE] Reference "_source_file" is ambiguous, could be: ["_source_file", "_source_file"]`
+
+**Root cause:** Both the reviews and metadata DataFrames carried `_source_file` and `_ingestion_timestamp` lineage columns added by their loaders. After the join, both sets existed with identical names.
+
+**Fix:** Drop metadata lineage columns before the join. The reviews lineage columns are authoritative.
+```python
+for col in ["_source_file", "_ingestion_timestamp"]:
+    if col in df_metadata.columns:
+        df_metadata = df_metadata.drop(col)
+```
+
+---
+
+### Bug 6 — Ambiguous `title` column after broadcast join
+**Error:** `[AMBIGUOUS_REFERENCE] Reference "title" is ambiguous`
+
+**Root cause:** Both the reviews DataFrame (review title) and metadata DataFrame (product title) have a column named `title`. After the join both exist with the same name.
+
+**Fix:** Pre-rename the metadata `title` column to `product_title_meta` before the join. Use existence-checked `_safe_col()` selectors in the schema output step.
+```python
+if "title" in df_metadata.columns:
+    df_metadata = df_metadata.withColumnRenamed("title", "product_title_meta")
+```
+
+---
+
+### Bug 7 — JVM StackOverflowError during Silver Delta write
+**Error:** `java.lang.StackOverflowError` at `TaskMemoryManager.allocatePage` during `.save()`
+
+**Root cause:** After 8 chained transformation layers, the Spark logical plan was deeply nested. The JVM query planner performs recursive analysis of this plan before execution. On a local JVM with the default 512KB stack, the recursive analyser ran out of stack frames during `.save()` plan compilation. The salting explode (`F.array([F.lit(i) for i in range(50)])`) contributed 50 additional nested literal nodes.
+
+**Fix — Three-layer solution:**
+
+1. Checkpoint before write — resets the plan to depth 1:
+```python
+spark.sparkContext.setCheckpointDir(checkpoint_dir)
+df_silver = df_silver.checkpoint(eager=True)
+```
+
+2. Adaptive salt bucket sizing — reduces plan depth on local:
+```python
+self.salt_buckets = 5 if is_local else 50
+```
+
+3. Increase JVM stack size:
+```python
+.config("spark.driver.extraJavaOptions", "-Xss4m")
+```
+
+---
+
+### Bug 8 — Time Travel `DESCRIBE HISTORY` fails with relative path
+**Error:** `[TABLE_OR_VIEW_NOT_FOUND] The table or view "delta"."data/lakehouse/bronze/amazon_reviews" cannot be found`
+
+**Root cause:** `spark.sql(f"DESCRIBE HISTORY delta.\`{path}\`")` with a relative path causes the SQL parser to interpret `delta` as a catalog name and the path as a table identifier — meaningless on a local filesystem.
+
+**Fix:** Use `DeltaTable.forPath(spark, absolute_path).history()` instead. The Python API resolves filesystem paths correctly; the SQL string interpolation does not.
+```python
+bronze_path = str(Path(project_root) / config["layers"]["bronze"]["path"])
+DeltaTable.forPath(spark, bronze_path).history().show()
+```
+
+---
+
+### Bug 9 — All data paths broken when notebook runs from `notebooks/` subdirectory
+**Error:** `FileNotFoundError: data/raw/amazon_reviews/All_Beauty.parquet` (resolving as `notebooks/data/raw/...`)
+
+**Root cause:** Config paths are relative to the project root. When a notebook runs from `notebooks/`, Python\'s working directory is `notebooks/`, so all relative paths resolve incorrectly.
+
+**Fix:** `ConfigLoader.load()` injects the absolute project root (`_project_root`) into the config dict. Every class that handles paths resolves them as `Path(project_root) / relative_path`.
+```python
+config["_project_root"] = str(config_path.resolve().parent.parent)
+# Applied in: AmazonReviewsLoader, ProductMetadataLoader,
+#             BronzeWriter, SilverTransformer, GoldTransformer
+```
+
+---
+
+## 📊 Verified Gold Layer Output (Actual Run)
+
+### `gold/daily_sentiment_by_category` — 5,170 rows
+| review_date | product_category | total_reviews | avg_sentiment | avg_rating | verified_review_pct | positive_review_pct |
+|---|---|---|---|---|---|---|
+| 2023-09-06 | All Beauty | 1 | 1.0000 | 5.0 | 1.0 | 1.0 |
+| 2023-08-29 | All Beauty | 2 | 0.8750 | 4.5 | 1.0 | 1.0 |
+| 2023-08-16 | All Beauty | 2 | 0.0000 | 1.0 | 0.5 | 0.0 |
+
+### `gold/product_health_scores` — 141,973 products
+| asin | product_title | total_reviews | avg_rating | composite_health_score |
+|---|---|---|---|---|
+| B01N47XMWS | 1.5" Heart Shape Kraft Paper Thank You cards | 19 | 5.0 | 0.9681 |
+| B07P6TN5RF | NEWTGAN 20 PCS Mouse Ears for Birthday Party | 18 | 5.0 | 0.9632 |
+| B07C97XHJH | Unicorn Hair Ties and Bracelet Party Favours | 9 | 5.0 | 0.9606 |
+
+> **Note on NULL product titles:** Two top-5 entries show NULL metadata. These ASINs exist in the reviews dataset but have no corresponding entry in the All_Beauty metadata Parquet, which uses `parent_asin` as its primary key and covers only a subset of child variant ASINs. The left join correctly preserves all 701,528 review records and fills metadata columns with NULL where no match exists. In production, these would be enriched via the Amazon Product Advertising API or a complete metadata feed.
+
+---
+
+
 
 ## 🚀 Quick Start
 
 ### 1. Install Dependencies
 ```bash
-git clone https://github.com/<your-username>/voice-of-customer-pipeline.git
+git clone https://github.com/SiyaMathe/voice-of-customer-pipeline.git
 cd voice-of-customer-pipeline
 pip install -r requirements.txt
 ```

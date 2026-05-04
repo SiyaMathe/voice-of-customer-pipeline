@@ -37,7 +37,7 @@ from typing import Any, Optional
 
 from pyspark.sql import SparkSession
 from pyspark.sql.types import (
-    LongType, StringType, StructField, StructType, TimestampType
+    LongType, StringType, StructField, StructType
 )
 
 

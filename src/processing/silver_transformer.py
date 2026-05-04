@@ -39,7 +39,6 @@ Senior Patterns Implemented:
 
 from __future__ import annotations
 
-import re
 
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
@@ -160,7 +159,6 @@ class SilverTransformer(BaseTransformer):
         Returns:
             Record count after write.
         """
-        import os
         from pathlib import Path
 
         # --- Checkpoint to break the deep query plan ---
