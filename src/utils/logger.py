@@ -36,14 +36,12 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from pyspark.sql import SparkSession
-from pyspark.sql.types import (
-    LongType, StringType, StructField, StructType
-)
-
+from pyspark.sql.types import LongType, StringType, StructField, StructType
 
 # ==============================================================
 # Module-level Python logger (console + Databricks driver logs)
 # ==============================================================
+
 
 def _build_console_logger(name: str, level: str = "INFO") -> logging.Logger:
     logger = logging.getLogger(name)
@@ -63,24 +61,27 @@ def _build_console_logger(name: str, level: str = "INFO") -> logging.Logger:
 # Audit Log Delta Table Schema
 # ==============================================================
 
-_AUDIT_SCHEMA = StructType([
-    StructField("batch_id",         StringType(),    nullable=False),
-    StructField("job_name",         StringType(),    nullable=False),
-    StructField("step_name",        StringType(),    nullable=False),
-    StructField("status",           StringType(),    nullable=False),
-    StructField("record_count",     LongType(),      nullable=True),
-    StructField("duration_seconds", LongType(),      nullable=True),
-    StructField("run_timestamp",    StringType(),    nullable=False),
-    StructField("environment",      StringType(),    nullable=True),
-    StructField("pipeline_version", StringType(),    nullable=True),
-    StructField("extra_metadata",   StringType(),    nullable=True),   # JSON string
-    StructField("error_message",    StringType(),    nullable=True),
-])
+_AUDIT_SCHEMA = StructType(
+    [
+        StructField("batch_id", StringType(), nullable=False),
+        StructField("job_name", StringType(), nullable=False),
+        StructField("step_name", StringType(), nullable=False),
+        StructField("status", StringType(), nullable=False),
+        StructField("record_count", LongType(), nullable=True),
+        StructField("duration_seconds", LongType(), nullable=True),
+        StructField("run_timestamp", StringType(), nullable=False),
+        StructField("environment", StringType(), nullable=True),
+        StructField("pipeline_version", StringType(), nullable=True),
+        StructField("extra_metadata", StringType(), nullable=True),  # JSON string
+        StructField("error_message", StringType(), nullable=True),
+    ]
+)
 
 
 # ==============================================================
 # DataAuditLogger
 # ==============================================================
+
 
 class DataAuditLogger:
     """
@@ -174,23 +175,24 @@ class DataAuditLogger:
 
         # Delta table write
         try:
-            row = [(
-                self.batch_id,
-                self.job_name,
-                step_name,
-                status,
-                record_count,
-                duration,
-                now_utc,
-                self.environment,
-                self.pipeline_version,
-                extra_str,
-                error_message,
-            )]
+            row = [
+                (
+                    self.batch_id,
+                    self.job_name,
+                    step_name,
+                    status,
+                    record_count,
+                    duration,
+                    now_utc,
+                    self.environment,
+                    self.pipeline_version,
+                    extra_str,
+                    error_message,
+                )
+            ]
             audit_df = self.spark.createDataFrame(row, schema=_AUDIT_SCHEMA)
             (
-                audit_df.write
-                .format("delta")
+                audit_df.write.format("delta")
                 .mode("append")
                 .option("mergeSchema", "true")
                 .saveAsTable(self.audit_table)
@@ -248,14 +250,13 @@ class DataAuditLogger:
             self.spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
             self._logger.debug("Audit database '%s' ready.", db)
         except Exception as exc:  # pragma: no cover
-            self._logger.warning(
-                "Could not create audit database (non-fatal): %s", exc
-            )
+            self._logger.warning("Could not create audit database (non-fatal): %s", exc)
 
 
 # ==============================================================
 # Context Manager — Clean run lifecycle management
 # ==============================================================
+
 
 @contextmanager
 def pipeline_run(audit: DataAuditLogger):

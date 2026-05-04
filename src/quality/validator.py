@@ -30,7 +30,6 @@ from typing import Optional
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-
 logger = logging.getLogger("VoC.Quality")
 
 
@@ -38,11 +37,13 @@ logger = logging.getLogger("VoC.Quality")
 # Custom Exception
 # ==============================================================
 
+
 class DataQualityError(Exception):
     """
     Raised when an ERROR-severity quality expectation is breached.
     Propagates up to the notebook to halt the pipeline run.
     """
+
     pass
 
 
@@ -50,25 +51,28 @@ class DataQualityError(Exception):
 # Result Data Classes
 # ==============================================================
 
+
 @dataclass
 class ExpectationResult:
     """Result of a single quality expectation check."""
+
     expectation: str
-    column:      Optional[str]
-    passed:      bool
-    severity:    str
-    observed:    Optional[float]
-    threshold:   Optional[float]
-    message:     str
+    column: Optional[str]
+    passed: bool
+    severity: str
+    observed: Optional[float]
+    threshold: Optional[float]
+    message: str
 
 
 @dataclass
 class QualityReport:
     """Aggregated report from a full layer validation run."""
-    layer:       str
-    batch_id:    str
-    run_ts:      str
-    results:     list[ExpectationResult] = field(default_factory=list)
+
+    layer: str
+    batch_id: str
+    run_ts: str
+    results: list[ExpectationResult] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -97,6 +101,7 @@ class QualityReport:
 # Validator
 # ==============================================================
 
+
 class DataQualityValidator:
     """
     Runs data quality expectations against a Spark DataFrame.
@@ -122,10 +127,10 @@ class DataQualityValidator:
     }
 
     def __init__(self, config: dict, layer: str, batch_id: str) -> None:
-        self.config   = config
-        self.layer    = layer
+        self.config = config
+        self.layer = layer
         self.batch_id = batch_id
-        self.gates    = config.get("quality_gates", {}).get(layer, [])
+        self.gates = config.get("quality_gates", {}).get(layer, [])
 
     def validate(self, df: DataFrame) -> QualityReport:
         """
@@ -149,10 +154,12 @@ class DataQualityValidator:
 
         for gate in self.gates:
             expectation = gate.get("expectation", "")
-            severity    = gate.get("severity", "ERROR").upper()
+            severity = gate.get("severity", "ERROR").upper()
 
             if expectation not in self._SUPPORTED:
-                logger.warning("Unsupported expectation type: %s — skipping.", expectation)
+                logger.warning(
+                    "Unsupported expectation type: %s — skipping.", expectation
+                )
                 continue
 
             result = self._run_expectation(df, gate, total_rows)
@@ -162,7 +169,9 @@ class DataQualityValidator:
             emoji = "✅" if result.passed else ("⚠️" if severity == "WARNING" else "❌")
             logger.info(
                 "%s  [%s] %-50s | observed=%-10s | severity=%s",
-                emoji, self.layer, result.message,
+                emoji,
+                self.layer,
+                result.message,
                 f"{result.observed:.4f}" if result.observed is not None else "N/A",
                 severity,
             )
@@ -171,7 +180,11 @@ class DataQualityValidator:
 
         # Raise on any ERROR failures
         if report.error_count > 0:
-            failed = [r.message for r in report.results if not r.passed and r.severity == "ERROR"]
+            failed = [
+                r.message
+                for r in report.results
+                if not r.passed and r.severity == "ERROR"
+            ]
             raise DataQualityError(
                 f"Data quality FAILED for layer '{self.layer}'. "
                 f"{report.error_count} ERROR expectation(s) breached:\n"
@@ -203,15 +216,16 @@ class DataQualityValidator:
     def _check_between(
         self, df: DataFrame, gate: dict, total_rows: int
     ) -> ExpectationResult:
-        col     = gate["column"]
+        col = gate["column"]
         min_val = gate.get("min_value")
         max_val = gate.get("max_value")
-        mostly  = gate.get("mostly", 1.0)
-        sev     = gate.get("severity", "ERROR")
+        mostly = gate.get("mostly", 1.0)
+        sev = gate.get("severity", "ERROR")
 
         # Handle date strings as string comparisons
         if isinstance(max_val, str) and max_val == "today":
             from datetime import date
+
             max_val = str(date.today())
 
         passing_rows = df.filter(
@@ -240,13 +254,13 @@ class DataQualityValidator:
     def _check_not_null(
         self, df: DataFrame, gate: dict, total_rows: int
     ) -> ExpectationResult:
-        col    = gate["column"]
+        col = gate["column"]
         mostly = gate.get("mostly", 1.0)
-        sev    = gate.get("severity", "ERROR")
+        sev = gate.get("severity", "ERROR")
 
         non_null_count = df.filter(F.col(col).isNotNull()).count()
-        observed_pct   = non_null_count / total_rows if total_rows > 0 else 0.0
-        passed         = observed_pct >= mostly
+        observed_pct = non_null_count / total_rows if total_rows > 0 else 0.0
+        passed = observed_pct >= mostly
 
         return ExpectationResult(
             expectation=gate["expectation"],
@@ -261,8 +275,8 @@ class DataQualityValidator:
     def _check_row_count(self, gate: dict, total_rows: int) -> ExpectationResult:
         min_rows = gate.get("min_value", 0)
         max_rows = gate.get("max_value", float("inf"))
-        sev      = gate.get("severity", "WARNING")
-        passed   = min_rows <= total_rows <= max_rows
+        sev = gate.get("severity", "WARNING")
+        passed = min_rows <= total_rows <= max_rows
 
         return ExpectationResult(
             expectation=gate["expectation"],

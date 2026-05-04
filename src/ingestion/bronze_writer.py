@@ -21,7 +21,6 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 
-
 class BronzeWriter:
     """
     Writes a validated, lineage-enriched DataFrame to the
@@ -34,12 +33,15 @@ class BronzeWriter:
 
     def __init__(self, config: dict, batch_id: str) -> None:
         from pathlib import Path
+
         self.config = config
         self.batch_id = batch_id
         self.layer_config = config["layers"]["bronze"]
         raw_path = self.layer_config["path"]
         project_root = config.get("_project_root", "")
-        self.output_path = str(Path(project_root) / raw_path) if project_root else raw_path
+        self.output_path = (
+            str(Path(project_root) / raw_path) if project_root else raw_path
+        )
 
     def write(self, spark: SparkSession, df: DataFrame) -> int:
         """
@@ -56,22 +58,17 @@ class BronzeWriter:
         Returns:
             record_count : Number of records written.
         """
-        df_bronze = (
-            df
-            .withColumn("_batch_id", F.lit(self.batch_id))
-            .withColumn(
-                "ingest_date",
-                F.to_date(F.lit(datetime.now(timezone.utc).date().isoformat()))
-            )
+        df_bronze = df.withColumn("_batch_id", F.lit(self.batch_id)).withColumn(
+            "ingest_date",
+            F.to_date(F.lit(datetime.now(timezone.utc).date().isoformat())),
         )
 
         record_count = df_bronze.count()
 
         (
-            df_bronze.write
-            .format("delta")
-            .mode("append")                              # NEVER overwrite raw
-            .option("mergeSchema", "true")               # Allow new upstream columns
+            df_bronze.write.format("delta")
+            .mode("append")  # NEVER overwrite raw
+            .option("mergeSchema", "true")  # Allow new upstream columns
             .partitionBy("ingest_date")
             .save(self.output_path)
         )

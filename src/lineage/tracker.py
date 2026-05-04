@@ -42,25 +42,25 @@ import logging
 from datetime import datetime, timezone
 
 from pyspark.sql import SparkSession
-from pyspark.sql.types import (
-    LongType, StringType, StructField, StructType
-)
+from pyspark.sql.types import LongType, StringType, StructField, StructType
 
 logger = logging.getLogger("VoC.Lineage")
 
-_LINEAGE_SCHEMA = StructType([
-    StructField("batch_id",            StringType(), nullable=False),
-    StructField("pipeline_name",       StringType(), nullable=True),
-    StructField("pipeline_version",    StringType(), nullable=True),
-    StructField("source_path",         StringType(), nullable=False),
-    StructField("target_path",         StringType(), nullable=False),
-    StructField("transformation_class",StringType(), nullable=True),
-    StructField("record_count_in",     LongType(),   nullable=True),
-    StructField("record_count_out",    LongType(),   nullable=True),
-    StructField("records_quarantined", LongType(),   nullable=True),
-    StructField("run_timestamp",       StringType(), nullable=False),
-    StructField("environment",         StringType(), nullable=True),
-])
+_LINEAGE_SCHEMA = StructType(
+    [
+        StructField("batch_id", StringType(), nullable=False),
+        StructField("pipeline_name", StringType(), nullable=True),
+        StructField("pipeline_version", StringType(), nullable=True),
+        StructField("source_path", StringType(), nullable=False),
+        StructField("target_path", StringType(), nullable=False),
+        StructField("transformation_class", StringType(), nullable=True),
+        StructField("record_count_in", LongType(), nullable=True),
+        StructField("record_count_out", LongType(), nullable=True),
+        StructField("records_quarantined", LongType(), nullable=True),
+        StructField("run_timestamp", StringType(), nullable=False),
+        StructField("environment", StringType(), nullable=True),
+    ]
+)
 
 
 class LineageTracker:
@@ -74,13 +74,13 @@ class LineageTracker:
     """
 
     def __init__(self, spark: SparkSession, config: dict, batch_id: str) -> None:
-        self.spark            = spark
-        self.config           = config
-        self.batch_id         = batch_id
-        self.lineage_table    = config["audit"]["lineage_table"]
-        self.pipeline_name    = config["pipeline"]["name"]
+        self.spark = spark
+        self.config = config
+        self.batch_id = batch_id
+        self.lineage_table = config["audit"]["lineage_table"]
+        self.pipeline_name = config["pipeline"]["name"]
         self.pipeline_version = config["pipeline"]["version"]
-        self.environment      = config["pipeline"].get("environment", "unknown")
+        self.environment = config["pipeline"].get("environment", "unknown")
         self._ensure_lineage_table()
 
     def record_hop(
@@ -105,37 +105,39 @@ class LineageTracker:
         """
         now_utc = datetime.now(timezone.utc).isoformat()
 
-        row = [(
-            self.batch_id,
-            self.pipeline_name,
-            self.pipeline_version,
-            source,
-            target,
-            transform_class,
-            count_in,
-            count_out,
-            records_quarantined,
-            now_utc,
-            self.environment,
-        )]
+        row = [
+            (
+                self.batch_id,
+                self.pipeline_name,
+                self.pipeline_version,
+                source,
+                target,
+                transform_class,
+                count_in,
+                count_out,
+                records_quarantined,
+                now_utc,
+                self.environment,
+            )
+        ]
 
         try:
             lineage_df = self.spark.createDataFrame(row, schema=_LINEAGE_SCHEMA)
             (
-                lineage_df.write
-                .format("delta")
+                lineage_df.write.format("delta")
                 .mode("append")
                 .option("mergeSchema", "true")
                 .saveAsTable(self.lineage_table)
             )
             logger.info(
                 "🔗  LINEAGE | %s → %s | in=%s | out=%s | quarantine=%s",
-                source, target,
+                source,
+                target,
                 f"{count_in:,}",
                 f"{count_out:,}",
                 f"{records_quarantined:,}",
             )
-        except Exception as exc:   # pragma: no cover
+        except Exception as exc:  # pragma: no cover
             logger.warning("Lineage write failed (non-fatal): %s", exc)
 
     def _ensure_lineage_table(self) -> None:
@@ -143,5 +145,5 @@ class LineageTracker:
         try:
             db = self.lineage_table.split(".")[0]
             self.spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
-        except Exception as exc:   # pragma: no cover
+        except Exception as exc:  # pragma: no cover
             logger.warning("Could not create lineage database: %s", exc)

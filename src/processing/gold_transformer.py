@@ -43,12 +43,17 @@ class GoldTransformer(BaseTransformer):
 
     def __init__(self, config: dict, batch_id: str) -> None:
         from pathlib import Path
+
         super().__init__(config, batch_id)
         project_root = config.get("_project_root", "")
+
         def _resolve(rel):
             return str(Path(project_root) / rel) if project_root else rel
-        self.gold_sentiment_path      = _resolve(config["layers"]["gold_sentiment"]["path"])
-        self.gold_product_health_path = _resolve(config["layers"]["gold_product_health"]["path"])
+
+        self.gold_sentiment_path = _resolve(config["layers"]["gold_sentiment"]["path"])
+        self.gold_product_health_path = _resolve(
+            config["layers"]["gold_product_health"]["path"]
+        )
 
     # ----------------------------------------------------------
     # Public API
@@ -62,14 +67,14 @@ class GoldTransformer(BaseTransformer):
             (df_daily_sentiment, df_product_health)
         """
         df_daily = self._build_daily_sentiment(df_silver)
-        df_daily  = self._attach_lineage_columns(
+        df_daily = self._attach_lineage_columns(
             df_daily,
             source_path=self.config["layers"]["silver"]["path"],
             ingestion_ts=None,
         )
 
         df_health = self._build_product_health_scores(df_silver)
-        df_health  = self._attach_lineage_columns(
+        df_health = self._attach_lineage_columns(
             df_health,
             source_path=self.config["layers"]["silver"]["path"],
             ingestion_ts=None,
@@ -93,8 +98,7 @@ class GoldTransformer(BaseTransformer):
             (daily_count, health_count)
         """
         (
-            df_daily.write
-            .format("delta")
+            df_daily.write.format("delta")
             .mode("overwrite")
             .option("overwriteSchema", "true")
             .partitionBy("review_date")
@@ -103,8 +107,7 @@ class GoldTransformer(BaseTransformer):
         daily_count = df_daily.count()
 
         (
-            df_health.write
-            .format("delta")
+            df_health.write.format("delta")
             .mode("overwrite")
             .option("overwriteSchema", "true")
             .save(self.gold_product_health_path)
@@ -128,27 +131,24 @@ class GoldTransformer(BaseTransformer):
           negative_review_pct (rating <= 2)
         """
         return (
-            df
-            .filter(F.col("review_date").isNotNull())
+            df.filter(F.col("review_date").isNotNull())
             .filter(F.col("product_category").isNotNull())
             .groupBy("review_date", "product_category")
             .agg(
                 F.count("*").alias("total_reviews"),
                 F.round(F.avg("sentiment_score"), 4).alias("avg_sentiment"),
                 F.round(F.avg("rating"), 2).alias("avg_rating"),
+                F.round(F.sum("is_verified_int") / F.count("*"), 4).alias(
+                    "verified_review_pct"
+                ),
                 F.round(
-                    F.sum("is_verified_int") / F.count("*"), 4
-                ).alias("verified_review_pct"),
-                F.round(
-                    F.sum(
-                        F.when(F.col("rating") >= 4.0, 1).otherwise(0)
-                    ) / F.count("*"),
+                    F.sum(F.when(F.col("rating") >= 4.0, 1).otherwise(0))
+                    / F.count("*"),
                     4,
                 ).alias("positive_review_pct"),
                 F.round(
-                    F.sum(
-                        F.when(F.col("rating") <= 2.0, 1).otherwise(0)
-                    ) / F.count("*"),
+                    F.sum(F.when(F.col("rating") <= 2.0, 1).otherwise(0))
+                    / F.count("*"),
                     4,
                 ).alias("negative_review_pct"),
                 F.avg("review_length").alias("avg_review_length"),
@@ -176,24 +176,21 @@ class GoldTransformer(BaseTransformer):
         """
         # Window: per ASIN, ordered by date, 90-day rolling
         window_90d = (
-            Window
-            .partitionBy("asin")
+            Window.partitionBy("asin")
             .orderBy(F.col("review_date").cast("long"))
             .rangeBetween(-90 * 86400, 0)  # 90 days in seconds
         )
 
         # Window: per ASIN, 30-day rolling for velocity
         window_30d = (
-            Window
-            .partitionBy("asin")
+            Window.partitionBy("asin")
             .orderBy(F.col("review_date").cast("long"))
             .rangeBetween(-30 * 86400, 0)
         )
 
         # Step 1: ASIN-level base aggregation
         df_base = (
-            df
-            .filter(F.col("asin").isNotNull())
+            df.filter(F.col("asin").isNotNull())
             .groupBy(
                 "asin",
                 "product_title",
@@ -209,42 +206,29 @@ class GoldTransformer(BaseTransformer):
         )
 
         # Step 2: Apply rolling windows
-        df_windowed = (
-            df_base
-            .withColumn(
-                "rolling_90d_sentiment",
-                F.round(F.avg("daily_avg_sentiment").over(window_90d), 4),
-            )
-            .withColumn(
-                "review_velocity_30d",
-                F.sum("daily_reviews").over(window_30d),
-            )
+        df_windowed = df_base.withColumn(
+            "rolling_90d_sentiment",
+            F.round(F.avg("daily_avg_sentiment").over(window_90d), 4),
+        ).withColumn(
+            "review_velocity_30d",
+            F.sum("daily_reviews").over(window_30d),
         )
 
         # Step 3: Aggregate to ASIN level (latest snapshot per product)
-        df_asin = (
-            df_windowed
-            .groupBy("asin", "product_title", "product_category")
-            .agg(
-                F.sum("daily_reviews").alias("total_reviews"),
-                F.round(F.avg("daily_avg_rating"), 3).alias("avg_rating"),
-                F.round(F.avg("daily_avg_sentiment"), 4).alias("avg_sentiment"),
-                F.round(F.last("rolling_90d_sentiment"), 4).alias(
-                    "rolling_90d_sentiment"
-                ),
-                F.round(F.last("review_velocity_30d"), 0).alias(
-                    "review_velocity_30d"
-                ),
-                F.round(F.avg("daily_verified_pct"), 4).alias("verified_pct"),
-            )
+        df_asin = df_windowed.groupBy("asin", "product_title", "product_category").agg(
+            F.sum("daily_reviews").alias("total_reviews"),
+            F.round(F.avg("daily_avg_rating"), 3).alias("avg_rating"),
+            F.round(F.avg("daily_avg_sentiment"), 4).alias("avg_sentiment"),
+            F.round(F.last("rolling_90d_sentiment"), 4).alias("rolling_90d_sentiment"),
+            F.round(F.last("review_velocity_30d"), 0).alias("review_velocity_30d"),
+            F.round(F.avg("daily_verified_pct"), 4).alias("verified_pct"),
         )
 
         # Step 4: Composite Health Score
         # Weighted formula:  40% rolling sentiment + 30% avg_rating (normalised)
         #                  + 20% verified_pct + 10% velocity (log-normalised)
         df_health = (
-            df_asin
-            .withColumn(
+            df_asin.withColumn(
                 "rating_norm",
                 (F.col("avg_rating") - 1.0) / 4.0,
             )

@@ -43,7 +43,7 @@ class SparkSessionFactory:
             Configured SparkSession.
         """
         spark_cfg = config.get("spark", {})
-        app_name  = spark_cfg.get("app_name", "VoC_Pipeline")
+        app_name = spark_cfg.get("app_name", "VoC_Pipeline")
 
         # On Databricks, the session already exists — just return it
         if SparkSessionFactory._is_databricks():
@@ -59,8 +59,7 @@ class SparkSessionFactory:
 
         # Local / CI mode — build a new session with Delta Lake support
         builder = (
-            SparkSession.builder
-            .appName(app_name)
+            SparkSession.builder.appName(app_name)
             .master("local[*]")
             # Increase JVM stack size for local mode.
             # Deep Spark query plans (multi-step transformations on 700K+ rows)
@@ -93,27 +92,19 @@ class SparkSessionFactory:
         Apply tuning parameters from config to an existing session.
         Safe to call on both Databricks and local sessions.
         """
-        shuffle_partitions  = spark_cfg.get("shuffle_partitions", 200)
+        shuffle_partitions = spark_cfg.get("shuffle_partitions", 200)
         broadcast_threshold = spark_cfg.get("broadcast_threshold_mb", 10)
-        enable_aqe          = spark_cfg.get("enable_adaptive_query", True)
+        enable_aqe = spark_cfg.get("enable_adaptive_query", True)
 
-        spark.conf.set(
-            "spark.sql.shuffle.partitions", str(shuffle_partitions)
-        )
+        spark.conf.set("spark.sql.shuffle.partitions", str(shuffle_partitions))
         spark.conf.set(
             "spark.sql.autoBroadcastJoinThreshold",
-            str(broadcast_threshold * 1024 * 1024),   # convert MB → bytes
+            str(broadcast_threshold * 1024 * 1024),  # convert MB → bytes
         )
-        spark.conf.set(
-            "spark.sql.adaptive.enabled", str(enable_aqe).lower()
-        )
+        spark.conf.set("spark.sql.adaptive.enabled", str(enable_aqe).lower())
         # Delta Lake optimisations
-        spark.conf.set(
-            "spark.databricks.delta.optimizeWrite.enabled", "true"
-        )
-        spark.conf.set(
-            "spark.databricks.delta.autoCompact.enabled", "true"
-        )
+        spark.conf.set("spark.databricks.delta.optimizeWrite.enabled", "true")
+        spark.conf.set("spark.databricks.delta.autoCompact.enabled", "true")
 
     @staticmethod
     def _is_databricks() -> bool:

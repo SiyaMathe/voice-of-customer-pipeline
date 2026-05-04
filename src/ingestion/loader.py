@@ -42,10 +42,10 @@ from pyspark.sql import functions as F
 from src.base import BaseLoader
 from src.utils.config_loader import ConfigLoader
 
-
 # ==============================================================
 # Column name sanitiser (fixes Issue 2 — spaces in metadata cols)
 # ==============================================================
+
 
 def _sanitise_column_names(df: DataFrame) -> DataFrame:
     """
@@ -85,6 +85,7 @@ def _sanitise_column_names(df: DataFrame) -> DataFrame:
 # Amazon Reviews Loader
 # ==============================================================
 
+
 class AmazonReviewsLoader(BaseLoader):
     """
     Loads the McAuley-Lab Amazon Reviews 2023 dataset.
@@ -111,9 +112,8 @@ class AmazonReviewsLoader(BaseLoader):
         salt_buckets: Optional[int] = None,
     ) -> None:
         super().__init__(config, source_key)
-        self.salt_buckets = (
-            salt_buckets
-            or config.get("skew_mitigation", {}).get("salt_buckets", 50)
+        self.salt_buckets = salt_buckets or config.get("skew_mitigation", {}).get(
+            "salt_buckets", 50
         )
         self._ingestion_ts = datetime.now(timezone.utc).isoformat()
 
@@ -170,9 +170,7 @@ class AmazonReviewsLoader(BaseLoader):
                 )
             else:
                 # Already numeric (INT64/LONG) — just cast to long
-                df_raw = df_raw.withColumn(
-                    "timestamp", F.col("timestamp").cast("long")
-                )
+                df_raw = df_raw.withColumn("timestamp", F.col("timestamp").cast("long"))
 
         # Cast verified_purchase to boolean if stored as string "true"/"false"
         if "verified_purchase" in df_raw.columns:
@@ -193,8 +191,7 @@ class AmazonReviewsLoader(BaseLoader):
 
         # --- Add salt column for skew mitigation in joins ---
         valid_df = valid_df.withColumn(
-            "_salt",
-            (F.rand() * self.salt_buckets).cast("int")
+            "_salt", (F.rand() * self.salt_buckets).cast("int")
         )
 
         return valid_df
@@ -225,7 +222,7 @@ class AmazonReviewsLoader(BaseLoader):
             & F.col("rating").between(1.0, 5.0)
         )
 
-        valid_df     = df.filter(validity_expr)
+        valid_df = df.filter(validity_expr)
         quarantine_df = df.filter(~validity_expr)
 
         return valid_df, quarantine_df
@@ -250,12 +247,10 @@ class AmazonReviewsLoader(BaseLoader):
 
     def _attach_lineage(self, df: DataFrame, source_path: str) -> DataFrame:
         """Add ingestion-time lineage columns."""
-        return (
-            df
-            .withColumn("_source_file",
-                        F.input_file_name())           # exact file path per row
-            .withColumn("_ingestion_timestamp",
-                        F.lit(self._ingestion_ts))
+        return df.withColumn(
+            "_source_file", F.input_file_name()
+        ).withColumn(  # exact file path per row
+            "_ingestion_timestamp", F.lit(self._ingestion_ts)
         )
 
     def _write_quarantine(
@@ -273,24 +268,29 @@ class AmazonReviewsLoader(BaseLoader):
             count = quarantine_df.count()
             if count > 0:
                 (
-                    quarantine_df
-                    .withColumn("_quarantine_reason", F.lit("schema_violation"))
-                    .withColumn("_quarantine_ts",
-                                F.lit(datetime.now(timezone.utc).isoformat()))
+                    quarantine_df.withColumn(
+                        "_quarantine_reason", F.lit("schema_violation")
+                    )
+                    .withColumn(
+                        "_quarantine_ts", F.lit(datetime.now(timezone.utc).isoformat())
+                    )
                     .withColumn("_source_path", F.lit(source_path))
-                    .write
-                    .format("delta")
+                    .write.format("delta")
                     .mode("append")
                     .option("mergeSchema", "true")
                     .saveAsTable(quarantine_table)
                 )
                 import logging
+
                 logging.getLogger("VoC.Loader").warning(
                     "⚠️  %d records quarantined from '%s' → %s",
-                    count, source_path, quarantine_table,
+                    count,
+                    source_path,
+                    quarantine_table,
                 )
-        except Exception as exc:   # pragma: no cover
+        except Exception as exc:  # pragma: no cover
             import logging
+
             logging.getLogger("VoC.Loader").warning(
                 "Quarantine write failed (non-fatal): %s", exc
             )
@@ -299,6 +299,7 @@ class AmazonReviewsLoader(BaseLoader):
 # ==============================================================
 # Product Metadata Loader (for Broadcast Join in Silver)
 # ==============================================================
+
 
 class ProductMetadataLoader(BaseLoader):
     """
@@ -348,6 +349,7 @@ class ProductMetadataLoader(BaseLoader):
         """
         import pandas as pd
         import logging
+
         _log = logging.getLogger("VoC.MetadataLoader")
 
         if ConfigLoader.is_databricks():
@@ -382,9 +384,9 @@ class ProductMetadataLoader(BaseLoader):
 
         # --- Step 3: Sanitise to snake_case AFTER de-duplication ---
         import re
+
         pdf.columns = [
-            re.sub(r"[^a-zA-Z0-9]+", "_", c).strip("_").lower()
-            for c in pdf.columns
+            re.sub(r"[^a-zA-Z0-9]+", "_", c).strip("_").lower() for c in pdf.columns
         ]
 
         # Log actual columns so schema surprises are visible in the audit log
@@ -395,10 +397,17 @@ class ProductMetadataLoader(BaseLoader):
         # identifier in some category exports. We accept either "asin" or
         # "parent_asin" as the join key and normalise it to "asin" so the
         # downstream Silver join on ["asin", "_salt"] always works.
-        keep = ["asin", "parent_asin", "title", "main_category", "price",
-                "average_rating", "rating_number"]
+        keep = [
+            "asin",
+            "parent_asin",
+            "title",
+            "main_category",
+            "price",
+            "average_rating",
+            "rating_number",
+        ]
         available = [c for c in keep if c in pdf.columns]
-        missing   = [c for c in keep if c not in pdf.columns]
+        missing = [c for c in keep if c not in pdf.columns]
         if missing:
             _log.warning(
                 "Metadata columns not found (will be null in Silver): %s", missing
@@ -425,16 +434,14 @@ class ProductMetadataLoader(BaseLoader):
 
         _log.info(
             "📦  Metadata loaded: %d rows × %d columns from '%s'",
-            len(pdf), len(pdf.columns), source_path,
+            len(pdf),
+            len(pdf.columns),
+            source_path,
         )
 
-        return (
-            df
-            .withColumn("_source_file", F.lit(source_path))
-            .withColumn(
-                "_ingestion_timestamp",
-                F.lit(datetime.now(timezone.utc).isoformat()),
-            )
+        return df.withColumn("_source_file", F.lit(source_path)).withColumn(
+            "_ingestion_timestamp",
+            F.lit(datetime.now(timezone.utc).isoformat()),
         )
 
     def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame]:

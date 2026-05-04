@@ -69,6 +69,7 @@ class SilverTransformer(BaseTransformer):
     def __init__(self, config: dict, batch_id: str) -> None:
         from pathlib import Path
         import os
+
         super().__init__(config, batch_id)
 
         # Senior Pattern: Adaptive salt bucket sizing.
@@ -84,14 +85,21 @@ class SilverTransformer(BaseTransformer):
         is_local = "DATABRICKS_RUNTIME_VERSION" not in os.environ
         self.salt_buckets = 5 if is_local else configured
 
-        self.silver_cfg   = config["layers"]["silver"]
-        self.merge_keys   = self.silver_cfg["merge_keys"]
+        self.silver_cfg = config["layers"]["silver"]
+        self.merge_keys = self.silver_cfg["merge_keys"]
         raw_path = self.silver_cfg["path"]
         project_root = config.get("_project_root", "")
-        self.output_path = str(Path(project_root) / raw_path) if project_root else raw_path
-        self._checkpoint_dir = str(
-            Path(project_root) / config.get("spark", {}).get("checkpoint_location", "data/checkpoints")
-        ) if project_root else config.get("spark", {}).get("checkpoint_location", "data/checkpoints")
+        self.output_path = (
+            str(Path(project_root) / raw_path) if project_root else raw_path
+        )
+        self._checkpoint_dir = (
+            str(
+                Path(project_root)
+                / config.get("spark", {}).get("checkpoint_location", "data/checkpoints")
+            )
+            if project_root
+            else config.get("spark", {}).get("checkpoint_location", "data/checkpoints")
+        )
 
     # ----------------------------------------------------------
     # Public API
@@ -167,18 +175,13 @@ class SilverTransformer(BaseTransformer):
         checkpoint_dir = self._checkpoint_dir
         Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
         spark.sparkContext.setCheckpointDir(checkpoint_dir)
-        df_silver = df_silver.checkpoint(eager=True)   # materialise NOW
+        df_silver = df_silver.checkpoint(eager=True)  # materialise NOW
 
         # --- Write to Delta ---
         if not DeltaTable.isDeltaTable(spark, self.output_path):
             # First run — create the table. No partitionBy on first local write
             # to avoid an additional plan expansion on small local clusters.
-            (
-                df_silver.write
-                .format("delta")
-                .mode("overwrite")
-                .save(self.output_path)
-            )
+            (df_silver.write.format("delta").mode("overwrite").save(self.output_path))
         else:
             delta_table = DeltaTable.forPath(spark, self.output_path)
             merge_condition = " AND ".join(
@@ -211,28 +214,26 @@ class SilverTransformer(BaseTransformer):
             df
             # Combine title + body into single review text
             .withColumn(
-                "review_text_raw",
-                F.concat_ws(" ", F.col("title"), F.col("text"))
+                "review_text_raw", F.concat_ws(" ", F.col("title"), F.col("text"))
             )
             # Strip HTML tags (e.g. <br/>, <b>)
             .withColumn(
                 "review_text_clean",
-                F.regexp_replace(F.col("review_text_raw"), r"<[^>]+>", " ")
+                F.regexp_replace(F.col("review_text_raw"), r"<[^>]+>", " "),
             )
             # Normalise whitespace
             .withColumn(
                 "review_text_clean",
-                F.regexp_replace(F.col("review_text_clean"), r"\s+", " ")
+                F.regexp_replace(F.col("review_text_clean"), r"\s+", " "),
             )
             # Strip leading/trailing spaces and lowercase
             .withColumn(
-                "review_text_clean",
-                F.trim(F.lower(F.col("review_text_clean")))
+                "review_text_clean", F.trim(F.lower(F.col("review_text_clean")))
             )
             # Remove non-alphanumeric (keep spaces, apostrophes)
             .withColumn(
                 "review_text_clean",
-                F.regexp_replace(F.col("review_text_clean"), r"[^a-z0-9\s']", "")
+                F.regexp_replace(F.col("review_text_clean"), r"[^a-z0-9\s']", ""),
             )
         )
 
@@ -242,27 +243,19 @@ class SilverTransformer(BaseTransformer):
             df
             # Convert epoch milliseconds to date
             .withColumn(
-                "review_date",
-                F.to_date(
-                    F.from_unixtime(F.col("timestamp") / 1000)
-                )
+                "review_date", F.to_date(F.from_unixtime(F.col("timestamp") / 1000))
             )
             # Review word count (useful ML feature, avoid UDF via split)
             .withColumn(
-                "review_length",
-                F.size(F.split(F.col("review_text_clean"), r"\s+"))
+                "review_length", F.size(F.split(F.col("review_text_clean"), r"\s+"))
             )
             # Binary verified purchase flag as int for ML pipelines
             .withColumn(
-                "is_verified_int",
-                F.col("verified_purchase").cast(IntegerType())
+                "is_verified_int", F.col("verified_purchase").cast(IntegerType())
             )
             # Proxy sentiment score from star rating (0.0 → 1.0)
             # This is replaced by a real ML sentiment score in the Gold layer
-            .withColumn(
-                "sentiment_score",
-                (F.col("rating") - 1.0) / 4.0
-            )
+            .withColumn("sentiment_score", (F.col("rating") - 1.0) / 4.0)
         )
 
     def _salted_broadcast_join(
@@ -287,6 +280,7 @@ class SilverTransformer(BaseTransformer):
         the reviews with null metadata columns rather than crashing.
         """
         import logging
+
         _log = logging.getLogger("VoC.SilverTransformer")
 
         # --- Guard: verify asin is present in metadata before attempting join ---
@@ -298,12 +292,11 @@ class SilverTransformer(BaseTransformer):
             )
             # Return reviews with null metadata columns so pipeline continues
             return (
-                df_reviews
-                .withColumn("product_title_meta", F.lit(None).cast("string"))
-                .withColumn("main_category",       F.lit(None).cast("string"))
-                .withColumn("price",               F.lit(None).cast("double"))
-                .withColumn("average_rating",      F.lit(None).cast("double"))
-                .withColumn("rating_number",       F.lit(None).cast("long"))
+                df_reviews.withColumn("product_title_meta", F.lit(None).cast("string"))
+                .withColumn("main_category", F.lit(None).cast("string"))
+                .withColumn("price", F.lit(None).cast("double"))
+                .withColumn("average_rating", F.lit(None).cast("double"))
+                .withColumn("rating_number", F.lit(None).cast("long"))
                 .drop("_salt")
             )
 
@@ -382,7 +375,11 @@ class SilverTransformer(BaseTransformer):
 
         return df.select(
             "asin",
-            F.col("parent_asin") if "parent_asin" in existing else F.lit(None).cast("string").alias("parent_asin"),
+            (
+                F.col("parent_asin")
+                if "parent_asin" in existing
+                else F.lit(None).cast("string").alias("parent_asin")
+            ),
             "user_id",
             "rating",
             "review_date",
@@ -395,8 +392,8 @@ class SilverTransformer(BaseTransformer):
             # Product metadata columns (left-joined, safe resolution)
             product_title_col,
             _safe_col("main_category", "product_category"),
-            _safe_col("price",         "product_price"),
-            _safe_col("average_rating","product_avg_rating"),
+            _safe_col("price", "product_price"),
+            _safe_col("average_rating", "product_avg_rating"),
             _safe_col("rating_number", "product_rating_count"),
             # Lineage columns (from BaseTransformer._attach_lineage_columns)
             "_source_file",

@@ -26,10 +26,10 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType
 
-
 # ==============================================================
 # Abstract Loader Interface
 # ==============================================================
+
 
 class BaseLoader(ABC):
     """
@@ -74,6 +74,7 @@ class BaseLoader(ABC):
 # ==============================================================
 # Abstract Transformer Interface + Lineage Mixin
 # ==============================================================
+
 
 class BaseTransformer(ABC):
     """
@@ -129,17 +130,17 @@ class BaseTransformer(ABC):
         now_utc = datetime.now(timezone.utc).isoformat()
 
         return (
-            df
-            .withColumn("_source_file",
-                        F.lit(source_path).cast(StringType()))
-            .withColumn("_ingestion_timestamp",
-                        F.lit(ingestion_ts or now_utc).cast(StringType()))
-            .withColumn("_batch_id",
-                        F.lit(self.batch_id).cast(StringType()))
-            .withColumn("_transformed_by",
-                        F.lit(self.transformer_name).cast(StringType()))
-            .withColumn("_transformation_ts",
-                        F.lit(now_utc).cast(StringType()))
-            .withColumn("_pipeline_version",
-                        F.lit(self.pipeline_version).cast(StringType()))
+            df.withColumn("_source_file", F.lit(source_path).cast(StringType()))
+            .withColumn(
+                "_ingestion_timestamp",
+                F.lit(ingestion_ts or now_utc).cast(StringType()),
+            )
+            .withColumn("_batch_id", F.lit(self.batch_id).cast(StringType()))
+            .withColumn(
+                "_transformed_by", F.lit(self.transformer_name).cast(StringType())
+            )
+            .withColumn("_transformation_ts", F.lit(now_utc).cast(StringType()))
+            .withColumn(
+                "_pipeline_version", F.lit(self.pipeline_version).cast(StringType())
+            )
         )
