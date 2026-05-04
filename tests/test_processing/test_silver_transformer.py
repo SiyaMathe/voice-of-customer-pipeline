@@ -194,7 +194,7 @@ class TestFeatureEngineering:
         df_c = transformer._normalise_text(sample_reviews_df)
         df_f = transformer._engineer_features(df_c)
         lengths = [r["review_length"] for r in df_f.collect()]
-        assert all(l > 0 for val in lengths)
+        assert all(val > 0 for val in lengths)
 
     def test_review_date_not_null(self, spark, sample_config, sample_reviews_df):
         """review_date must be non-null for all rows with valid timestamps."""
