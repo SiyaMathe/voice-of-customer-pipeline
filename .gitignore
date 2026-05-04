@@ -1,0 +1,39 @@
+# --- Data & Large Files ---
+# Exclude the raw and processed datasets from the Medallion layers
+data/
+*.parquet
+*.csv
+*.json
+spark-warehouse/
+metastore_db/
+derby.log
+
+# --- Python & Environment ---
+# Exclude the virtual environment seen in your IDE
+.venv/
+env/
+venv/
+ENV/
+bin/
+lib/
+include/
+
+# --- IDE & System ---
+# VS Code and OS specific files
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# --- Python Cache ---
+# Exclude compiled bytecode and cache folders
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Credentials & Config (Safety) ---
+# Ensure local secrets or specific environment configs aren't leaked
+.env
+config/local_settings.yaml

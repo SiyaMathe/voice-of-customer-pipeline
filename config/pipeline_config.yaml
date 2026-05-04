@@ -1,0 +1,156 @@
+# ============================================================
+# Voice of Customer Pipeline — Metadata-Driven Configuration
+# Senior Pattern: All pipeline behaviour is driven from here.
+# No source paths, schema definitions, or quality thresholds
+# are hardcoded in the pipeline code itself.
+# ============================================================
+
+pipeline:
+  name: "VoC_Amazon_Reviews_Pipeline"
+  version: "1.0.0"
+  owner: "Siyabulela Mathe"
+  environment: "development"   # development | staging | production
+  log_level: "INFO"
+
+# ---------------------------------------------------------------
+# Source Configuration
+# Senior Pattern: Swap data sources here without touching code.
+# ---------------------------------------------------------------
+sources:
+  amazon_reviews:
+    type: "parquet"
+    # Public HuggingFace/McAuley Amazon Reviews 2023 dataset.
+    # Download instructions in docs/data_acquisition.md
+    # Local path after download (relative to project root):
+    local_path: "data/raw/amazon_reviews/"
+    # Remote path (for cloud execution on Databricks):
+    remote_path: "abfss://raw@<your_adls>.dfs.core.windows.net/amazon_reviews/"
+    category: "All_Beauty"          # Change to run a different category
+    expected_schema_version: "v2023"
+
+  product_metadata:
+    type: "parquet"
+    local_path: "data/raw/product_metadata/"
+    remote_path: "abfss://raw@<your_adls>.dfs.core.windows.net/product_metadata/"
+
+# ---------------------------------------------------------------
+# Schema Contract — Senior Pattern: Schema Enforcement.
+# If the upstream dataset changes a column type, the pipeline
+# detects and quarantines "poison" records rather than crashing.
+# ---------------------------------------------------------------
+schema_contracts:
+  amazon_reviews:
+    version: "v2023"
+    required_columns:
+      - name: "rating"
+        dtype: "double"
+        nullable: false
+      - name: "title"
+        dtype: "string"
+        nullable: true
+      - name: "text"
+        dtype: "string"
+        nullable: false
+      - name: "asin"
+        dtype: "string"
+        nullable: false
+      - name: "user_id"
+        dtype: "string"
+        nullable: false
+      - name: "timestamp"
+        dtype: "long"
+        nullable: false
+      - name: "verified_purchase"
+        dtype: "boolean"
+        nullable: true
+    quarantine_on_violation: true
+
+# ---------------------------------------------------------------
+# Spark Tuning — Senior Pattern: Explicit shuffle management.
+# Target partition size: ~128MB. Adjust based on data volume.
+# ---------------------------------------------------------------
+spark:
+  app_name: "VoC_Amazon_Reviews"
+  shuffle_partitions: 400          # Tuned for ~1M records at ~128MB/partition
+  broadcast_threshold_mb: 10       # Tables < 10MB auto-broadcast (product_metadata)
+  enable_adaptive_query: true      # AQE for dynamic optimisation
+  checkpoint_location: "data/checkpoints/"
+  delta_log_retention_days: 30
+
+# ---------------------------------------------------------------
+# Medallion Layer Paths
+# ---------------------------------------------------------------
+layers:
+  bronze:
+    path: "data/lakehouse/bronze/amazon_reviews"
+    format: "delta"
+    mode: "append"                 # Always append raw; never overwrite
+  silver:
+    path: "data/lakehouse/silver/amazon_reviews_cleaned"
+    format: "delta"
+    mode: "merge"                  # Idempotent upsert on (asin, user_id, timestamp)
+    merge_keys: ["asin", "user_id", "timestamp"]
+  gold_sentiment:
+    path: "data/lakehouse/gold/daily_sentiment_by_category"
+    format: "delta"
+    mode: "overwrite"
+    partition_by: ["review_date"]
+  gold_product_health:
+    path: "data/lakehouse/gold/product_health_scores"
+    format: "delta"
+    mode: "overwrite"
+
+# ---------------------------------------------------------------
+# Audit / Lineage Tables
+# ---------------------------------------------------------------
+audit:
+  database: "audit"
+  job_log_table: "audit.job_run_log"
+  lineage_table: "audit.data_lineage"
+  quarantine_table: "audit.quarantine_records"
+
+# ---------------------------------------------------------------
+# Data Quality Contracts (Great Expectations style)
+# Senior Pattern: Pipeline FAILS automatically if thresholds
+# are breached, preventing bad data from reaching Gold.
+# ---------------------------------------------------------------
+quality_gates:
+  silver:
+    - expectation: "expect_column_values_to_be_between"
+      column: "rating"
+      min_value: 1.0
+      max_value: 5.0
+      mostly: 0.99                 # 99% of rows must pass
+      severity: "ERROR"            # ERROR = halt pipeline; WARNING = log only
+
+    - expectation: "expect_column_values_to_not_be_null"
+      column: "review_text_clean"
+      mostly: 0.95
+      severity: "ERROR"
+
+    - expectation: "expect_column_values_to_be_between"
+      column: "review_date"
+      min_value: "2000-01-01"
+      max_value: "today"
+      severity: "WARNING"
+
+    - expectation: "expect_column_values_to_be_between"
+      column: "sentiment_score"
+      min_value: 0.0
+      max_value: 1.0
+      mostly: 1.0
+      severity: "ERROR"
+
+    - expectation: "expect_table_row_count_to_be_between"
+      min_value: 100000
+      max_value: 5000000
+      severity: "WARNING"
+
+# ---------------------------------------------------------------
+# Salting Config — Senior Pattern: Skew Mitigation
+# Applied to known high-cardinality keys that cause shuffle skew.
+# ---------------------------------------------------------------
+skew_mitigation:
+  enabled: true
+  salt_buckets: 50
+  skewed_columns: ["asin"]         # Top product ASINs dominate join keys

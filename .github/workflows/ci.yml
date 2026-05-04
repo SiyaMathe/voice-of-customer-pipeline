@@ -1,0 +1,106 @@
+name: VoC Pipeline CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ============================================================
+  # Job 1: Code Quality
+  # ============================================================
+  lint:
+    name: Lint & Format Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install linting tools
+        run: |
+          pip install ruff black mypy
+
+      - name: Run Ruff (fast linter)
+        run: ruff check src/ tests/
+
+      - name: Check Black formatting
+        run: black --check src/ tests/
+
+  # ============================================================
+  # Job 2: Unit Tests
+  # ============================================================
+  test:
+    name: Unit Tests (PySpark)
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Java 11 (required by PySpark)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11"
+
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests with coverage
+        run: |
+          pytest tests/ -v \
+            --cov=src \
+            --cov-report=term-missing \
+            --cov-report=xml \
+            --tb=short \
+            -x                     # Stop on first failure
+
+      - name: Upload coverage report
+        uses: codecov/codecov-action@v4
+        with:
+          file: ./coverage.xml
+          flags: unittests
+        continue-on-error: true    # Don't fail if Codecov is unavailable
+
+  # ============================================================
+  # Job 3: Config Validation
+  # ============================================================
+  validate-config:
+    name: Validate Pipeline Config
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Validate YAML config
+        run: |
+          python -c "
+          from src.utils.config_loader import ConfigLoader
+          config = ConfigLoader.load('config/pipeline_config.yaml')
+          print('✅ Config valid:', config['pipeline']['name'], 'v' + config['pipeline']['version'])
+          "
