@@ -6,10 +6,9 @@
 ![PySpark](https://img.shields.io/badge/PySpark-3.5-E25A1C?style=for-the-badge&logo=apachespark&logoColor=white)
 ![Delta Lake](https://img.shields.io/badge/Delta_Lake-3.2-00ADD8?style=for-the-badge)
 ![Azure](https://img.shields.io/badge/Azure_Databricks-Ready-0078D4?style=for-the-badge&logo=microsoftazure&logoColor=white)
-![CI](https://img.shields.io/badge/CI%2FCD-GitHub_Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-pytest-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white)
+[![CI](https://github.com/SiyaMathe/voice-of-customer-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/SiyaMathe/voice-of-customer-pipeline/actions/workflows/ci.yml)
 
-**Production-validated data engineering pipeline — 701,528 Amazon reviews processed end-to-end**  
+**Batch lakehouse pipeline, validated end to end on 701,528 Amazon reviews**  
 *Medallion Architecture · Delta Lake · Idempotent Upserts · Automated Data Quality · Full Data Lineage*
 
 
@@ -20,7 +19,7 @@
 
 ## ✅ Verified Pipeline Run
 
-> This pipeline has been fully executed locally against real production data.  
+> This pipeline has been fully executed locally against the real, public McAuley-Lab Amazon Reviews 2023 dataset.  
 > Results below are from batch `03b502b24cee418e80ec6f11cf9bb3d3` — 2026-05-04.
 
 ```
@@ -173,7 +172,7 @@ voice_of_customer_pipeline/
 
 ---
 
-## 🔑 Senior-Level Patterns Implemented
+## 🔑 Engineering Patterns Implemented
 
 | Pattern | Implementation | File |
 |---|---|---|
@@ -201,7 +200,7 @@ voice_of_customer_pipeline/
 
 ---
 
-## 🐛 Production Bugs Encountered & Resolved
+## 🐛 Bugs Encountered & Resolved on Real Data
 
 This pipeline was developed iteratively against the real McAuley-Lab Amazon Reviews 2023 dataset. Every issue below was encountered during live execution and resolved with a production-grade engineering solution — not a workaround.
 
@@ -344,6 +343,8 @@ config["_project_root"] = str(config_path.resolve().parent.parent)
 ---
 
 ## 📊 Verified Gold Layer Output (Actual Run)
+
+> **How `sentiment_score` is derived:** the star rating rescaled to 0–1, `(rating − 1) / 4`. The review text is cleaned at scale in Silver (HTML stripped, lowercased, whitespace normalised with native Spark functions), so a text-based sentiment model can replace this score as a next step.
 
 ### `gold/daily_sentiment_by_category` — 5,170 rows
 | review_date | product_category | total_reviews | avg_sentiment | avg_rating | verified_review_pct | positive_review_pct |
