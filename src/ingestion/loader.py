@@ -30,11 +30,10 @@ Senior Patterns Implemented:
 """
 
 from __future__ import annotations
-from pathlib import Path
 
 import re
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
+from pathlib import Path
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -109,13 +108,13 @@ class AmazonReviewsLoader(BaseLoader):
         self,
         config: dict,
         source_key: str = "amazon_reviews",
-        salt_buckets: Optional[int] = None,
+        salt_buckets: int | None = None,
     ) -> None:
         super().__init__(config, source_key)
         self.salt_buckets = salt_buckets or config.get("skew_mitigation", {}).get(
             "salt_buckets", 50
         )
-        self._ingestion_ts = datetime.now(timezone.utc).isoformat()
+        self._ingestion_ts = datetime.now(UTC).isoformat()
 
     def load(self, spark: SparkSession) -> DataFrame:
         """
@@ -271,9 +270,7 @@ class AmazonReviewsLoader(BaseLoader):
                     quarantine_df.withColumn(
                         "_quarantine_reason", F.lit("schema_violation")
                     )
-                    .withColumn(
-                        "_quarantine_ts", F.lit(datetime.now(timezone.utc).isoformat())
-                    )
+                    .withColumn("_quarantine_ts", F.lit(datetime.now(UTC).isoformat()))
                     .withColumn("_source_path", F.lit(source_path))
                     .write.format("delta")
                     .mode("append")
@@ -288,7 +285,7 @@ class AmazonReviewsLoader(BaseLoader):
                     source_path,
                     quarantine_table,
                 )
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover
             import logging
 
             logging.getLogger("VoC.Loader").warning(
@@ -347,8 +344,9 @@ class ProductMetadataLoader(BaseLoader):
         Returns:
             DataFrame with sanitised columns + lineage metadata.
         """
-        import pandas as pd
         import logging
+
+        import pandas as pd
 
         _log = logging.getLogger("VoC.MetadataLoader")
 
@@ -441,7 +439,7 @@ class ProductMetadataLoader(BaseLoader):
 
         return df.withColumn("_source_file", F.lit(source_path)).withColumn(
             "_ingestion_timestamp",
-            F.lit(datetime.now(timezone.utc).isoformat()),
+            F.lit(datetime.now(UTC).isoformat()),
         )
 
     def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame]:

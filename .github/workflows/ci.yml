@@ -23,7 +23,7 @@ jobs:
 
       - name: Install linting tools
         run: |
-          pip install ruff black mypy
+          pip install ruff==0.17.6 black==26.10.1 mypy
 
       - name: Run Ruff (fast linter)
         run: ruff check src/ tests/

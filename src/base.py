@@ -19,8 +19,7 @@ Key concepts implemented:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -66,7 +65,7 @@ class BaseLoader(ABC):
         """
         raise NotImplementedError
 
-    def _get_schema_contract(self) -> Optional[dict]:
+    def _get_schema_contract(self) -> dict | None:
         """Pull schema contract from config if it exists."""
         return self.config.get("schema_contracts", {}).get(self.source_key)
 
@@ -113,7 +112,7 @@ class BaseTransformer(ABC):
         self,
         df: DataFrame,
         source_path: str,
-        ingestion_ts: Optional[str] = None,
+        ingestion_ts: str | None = None,
     ) -> DataFrame:
         """
         Attach standardised lineage/audit columns to a DataFrame.
@@ -127,7 +126,7 @@ class BaseTransformer(ABC):
         Returns:
             DataFrame with lineage columns appended.
         """
-        now_utc = datetime.now(timezone.utc).isoformat()
+        now_utc = datetime.now(UTC).isoformat()
 
         return (
             df.withColumn("_source_file", F.lit(source_path).cast(StringType()))

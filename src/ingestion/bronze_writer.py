@@ -15,7 +15,7 @@ Senior Patterns:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -60,7 +60,7 @@ class BronzeWriter:
         """
         df_bronze = df.withColumn("_batch_id", F.lit(self.batch_id)).withColumn(
             "ingest_date",
-            F.to_date(F.lit(datetime.now(timezone.utc).date().isoformat())),
+            F.to_date(F.lit(datetime.now(UTC).date().isoformat())),
         )
 
         record_count = df_bronze.count()

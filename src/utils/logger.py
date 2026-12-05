@@ -32,8 +32,8 @@ import logging
 import sys
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from pyspark.sql import SparkSession
 from pyspark.sql.types import LongType, StringType, StructField, StructType
@@ -138,10 +138,10 @@ class DataAuditLogger:
     def log_step(
         self,
         step_name: str,
-        record_count: Optional[int] = None,
+        record_count: int | None = None,
         status: str = "SUCCESS",
-        extra: Optional[dict[str, Any]] = None,
-        error_message: Optional[str] = None,
+        extra: dict[str, Any] | None = None,
+        error_message: str | None = None,
     ) -> None:
         """
         Log the completion of a pipeline step.
@@ -154,7 +154,7 @@ class DataAuditLogger:
             error_message : Exception message if status is "FAILED".
         """
         duration = self._compute_duration(step_name)
-        now_utc = datetime.now(timezone.utc).isoformat()
+        now_utc = datetime.now(UTC).isoformat()
         import json
 
         extra_str = json.dumps(extra) if extra else None
@@ -197,7 +197,7 @@ class DataAuditLogger:
                 .option("mergeSchema", "true")
                 .saveAsTable(self.audit_table)
             )
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover
             # Never let audit logging crash the main pipeline
             self._logger.warning("Audit table write failed (non-fatal): %s", exc)
 
@@ -235,7 +235,7 @@ class DataAuditLogger:
     # Internal helpers
     # ----------------------------------------------------------
 
-    def _compute_duration(self, step_name: str) -> Optional[int]:
+    def _compute_duration(self, step_name: str) -> int | None:
         start = self._step_timers.get(step_name)
         if start is None:
             # If start_step wasn't called, treat log_step itself as start
@@ -249,7 +249,7 @@ class DataAuditLogger:
             db = self.audit_table.split(".")[0]
             self.spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
             self._logger.debug("Audit database '%s' ready.", db)
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover
             self._logger.warning("Could not create audit database (non-fatal): %s", exc)
 
 

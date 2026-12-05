@@ -39,7 +39,6 @@ Senior Patterns Implemented:
 
 from __future__ import annotations
 
-
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -67,8 +66,8 @@ class SilverTransformer(BaseTransformer):
     """
 
     def __init__(self, config: dict, batch_id: str) -> None:
-        from pathlib import Path
         import os
+        from pathlib import Path
 
         super().__init__(config, batch_id)
 

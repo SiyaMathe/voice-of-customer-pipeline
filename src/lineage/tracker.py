@@ -39,7 +39,7 @@ Usage in notebook:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pyspark.sql import SparkSession
 from pyspark.sql.types import LongType, StringType, StructField, StructType
@@ -103,7 +103,7 @@ class LineageTracker:
             count_out           : Records exiting the transformation.
             records_quarantined : Records diverted to quarantine table.
         """
-        now_utc = datetime.now(timezone.utc).isoformat()
+        now_utc = datetime.now(UTC).isoformat()
 
         row = [
             (
@@ -137,7 +137,7 @@ class LineageTracker:
                 f"{count_out:,}",
                 f"{records_quarantined:,}",
             )
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover
             logger.warning("Lineage write failed (non-fatal): %s", exc)
 
     def _ensure_lineage_table(self) -> None:
@@ -145,5 +145,5 @@ class LineageTracker:
         try:
             db = self.lineage_table.split(".")[0]
             self.spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover
             logger.warning("Could not create lineage database: %s", exc)

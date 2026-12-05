@@ -24,8 +24,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -44,8 +43,6 @@ class DataQualityError(Exception):
     Propagates up to the notebook to halt the pipeline run.
     """
 
-    pass
-
 
 # ==============================================================
 # Result Data Classes
@@ -57,11 +54,11 @@ class ExpectationResult:
     """Result of a single quality expectation check."""
 
     expectation: str
-    column: Optional[str]
+    column: str | None
     passed: bool
     severity: str
-    observed: Optional[float]
-    threshold: Optional[float]
+    observed: float | None
+    threshold: float | None
     message: str
 
 
@@ -120,11 +117,13 @@ class DataQualityValidator:
         batch_id : UUID for this pipeline run (attached to report).
     """
 
-    _SUPPORTED = {
-        "expect_column_values_to_be_between",
-        "expect_column_values_to_not_be_null",
-        "expect_table_row_count_to_be_between",
-    }
+    _SUPPORTED = frozenset(
+        {
+            "expect_column_values_to_be_between",
+            "expect_column_values_to_not_be_null",
+            "expect_table_row_count_to_be_between",
+        }
+    )
 
     def __init__(self, config: dict, layer: str, batch_id: str) -> None:
         self.config = config
@@ -145,7 +144,7 @@ class DataQualityValidator:
         report = QualityReport(
             layer=self.layer,
             batch_id=self.batch_id,
-            run_ts=datetime.now(timezone.utc).isoformat(),
+            run_ts=datetime.now(UTC).isoformat(),
         )
 
         # Cache the DataFrame to avoid re-scanning for each check
