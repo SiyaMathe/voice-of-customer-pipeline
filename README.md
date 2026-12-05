@@ -1,4 +1,4 @@
-# 🛍️ Voice of Customer — Real-Time Amazon Reviews Data Pipeline
+# 🛍️Voice of Customer: Amazon Reviews Lakehouse Pipeline
 
 <div align="center">
 
