@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -211,13 +212,14 @@ class DataQualityValidator:
             return self._check_not_null(df, gate, total_rows)
         elif exp == "expect_table_row_count_to_be_between":
             return self._check_row_count(gate, total_rows)
+        raise ValueError(f"Unsupported expectation type: {exp}")
 
     def _check_between(
         self, df: DataFrame, gate: dict, total_rows: int
     ) -> ExpectationResult:
         col = gate["column"]
-        min_val = gate.get("min_value")
-        max_val = gate.get("max_value")
+        min_val: Any = gate.get("min_value")
+        max_val: Any = gate.get("max_value")
         mostly = gate.get("mostly", 1.0)
         sev = gate.get("severity", "ERROR")
 

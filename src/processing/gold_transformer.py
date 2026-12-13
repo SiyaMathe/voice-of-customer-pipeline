@@ -25,6 +25,8 @@ Senior Patterns:
 
 from __future__ import annotations
 
+from typing import Any
+
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
@@ -47,7 +49,7 @@ class GoldTransformer(BaseTransformer):
         super().__init__(config, batch_id)
         project_root = config.get("_project_root", "")
 
-        def _resolve(rel):
+        def _resolve(rel: str) -> str:
             return str(Path(project_root) / rel) if project_root else rel
 
         self.gold_sentiment_path = _resolve(config["layers"]["gold_sentiment"]["path"])
@@ -59,7 +61,9 @@ class GoldTransformer(BaseTransformer):
     # Public API
     # ----------------------------------------------------------
 
-    def transform(self, df_silver: DataFrame, **kwargs) -> tuple[DataFrame, DataFrame]:
+    def transform(
+        self, df_silver: DataFrame, **kwargs: Any
+    ) -> tuple[DataFrame, DataFrame]:
         """
         Produce both Gold tables from the Silver DataFrame.
 

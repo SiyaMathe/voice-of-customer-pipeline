@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
+from typing import Any
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -54,14 +55,15 @@ class BaseLoader(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame]:
+    def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame | None]:
         """
         Validate incoming DataFrame against the schema contract
         defined in pipeline_config.yaml.
 
         Returns:
             valid_df   : Rows that pass schema validation.
-            quarantine : Rows that violated the schema contract.
+            quarantine : Rows that violated the schema contract, or None
+                         when the source has no contract to enforce.
         """
         raise NotImplementedError
 
@@ -100,9 +102,12 @@ class BaseTransformer(ABC):
         self.pipeline_version = config["pipeline"].get("version", "unknown")
 
     @abstractmethod
-    def transform(self, df: DataFrame, **kwargs) -> DataFrame:
+    def transform(self, *args: Any, **kwargs: Any) -> Any:
         """
         Apply business transformation logic.
+
+        Each layer has its own inputs and outputs (Silver joins metadata,
+        Gold returns two tables), so subclasses narrow this signature.
         Concrete subclasses must call _attach_lineage_columns()
         before returning.
         """

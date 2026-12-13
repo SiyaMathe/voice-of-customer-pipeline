@@ -195,7 +195,7 @@ class AmazonReviewsLoader(BaseLoader):
 
         return valid_df
 
-    def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame]:
+    def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame | None]:
         """
         Enforce schema contract from pipeline_config.yaml.
 
@@ -442,6 +442,6 @@ class ProductMetadataLoader(BaseLoader):
             F.lit(datetime.now(UTC).isoformat()),
         )
 
-    def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame]:
+    def validate_schema(self, df: DataFrame) -> tuple[DataFrame, DataFrame | None]:
         """Product metadata has no strict contract — pass through."""
         return df, None
