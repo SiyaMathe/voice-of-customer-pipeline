@@ -410,22 +410,6 @@ jupyter notebook notebooks/01_voc_pipeline_main.ipynb
 
 ---
 
-## 📊 Gold Layer Output Examples
-
-### `gold/daily_sentiment_by_category`
-| review_date | product_category | total_reviews | avg_sentiment | positive_review_pct |
-|---|---|---|---|---|
-| 2024-01-15 | Beauty | 3,412 | 0.7823 | 0.8241 |
-| 2024-01-15 | Hair Care | 1,205 | 0.6941 | 0.7102 |
-
-### `gold/product_health_scores`
-| asin | product_title | total_reviews | rolling_90d_sentiment | composite_health_score |
-|---|---|---|---|---|
-| B001XYZ | CeraVe Moisturiser | 45,231 | 0.8901 | 0.8734 |
-| B002ABC | Neutrogena SPF | 12,087 | 0.7234 | 0.7156 |
-
----
-
 ## 🔍 Auditability Demo
 
 ```python
