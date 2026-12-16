@@ -11,20 +11,9 @@ Tests verify that:
 """
 
 import pytest
-from pyspark.sql import SparkSession
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
 from src.quality.validator import DataQualityError, DataQualityValidator
-
-
-@pytest.fixture(scope="session")
-def spark():
-    return (
-        SparkSession.builder.appName("VoC_QualityTests")
-        .master("local[2]")
-        .config("spark.sql.shuffle.partitions", "4")
-        .getOrCreate()
-    )
 
 
 @pytest.fixture

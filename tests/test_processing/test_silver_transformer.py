@@ -11,7 +11,6 @@ Run with: pytest tests/ -v
 """
 
 import pytest
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
     BooleanType,
@@ -27,23 +26,6 @@ from src.processing.silver_transformer import SilverTransformer
 # ==============================================================
 # Fixtures
 # ==============================================================
-
-
-@pytest.fixture(scope="session")
-def spark():
-    """Local SparkSession for testing — created once per test session."""
-    return (
-        SparkSession.builder.appName("VoC_Tests")
-        .master("local[2]")
-        .config("spark.jars.packages", "io.delta:delta-spark_2.12:3.2.0")
-        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-        .config(
-            "spark.sql.catalog.spark_catalog",
-            "org.apache.spark.sql.delta.catalog.DeltaCatalog",
-        )
-        .config("spark.sql.shuffle.partitions", "4")  # Fast for tests
-        .getOrCreate()
-    )
 
 
 @pytest.fixture
