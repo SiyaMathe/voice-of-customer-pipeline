@@ -155,16 +155,25 @@ voice_of_customer_pipeline/
 │       ├── spark_session.py          # Config-driven SparkSession factory (-Xss4m fix)
 │       └── logger.py                 # Dual-output audit logger (console + Delta table)
 │
-├── tests/
+├── tests/                              # 56 tests
+│   ├── conftest.py                     # Shared Delta-enabled local SparkSession
+│   ├── test_ingestion/
+│   │   ├── test_loader_config.py       # 8 tests: path resolution, salting, contracts
+│   │   └── test_sanitise_columns.py    # 4 tests: snake_case + duplicate column names
 │   ├── test_processing/
-│   │   └── test_silver_transformer.py  # 14 tests: text norm, features, lineage cols
-│   └── test_quality/
-│       └── test_validator.py           # 5 tests: pass/fail/warning contract behaviour
+│   │   ├── test_silver_transformer.py  # 12 tests: text norm, features, lineage cols
+│   │   └── test_gold_transformer.py    # 11 tests: daily sentiment, health scores
+│   ├── test_quality/
+│   │   ├── test_validator.py           # 5 tests: pass/fail/warning contract behaviour
+│   │   └── test_quality_report.py      # 7 tests: report aggregation + dispatch
+│   └── test_utils/
+│       └── test_config_loader.py       # 9 tests: config load/validate, path injection
 │
 ├── docs/
 │   └── data_acquisition.md           # Dataset download instructions
 │
-├── .github/workflows/ci.yml          # Lint → Unit Tests → Config Validation on every PR
+├── .github/workflows/ci.yml          # Lint + Type Check → Unit Tests → Config Validation
+├── mypy.ini                          # Static type checking config
 └── requirements.txt
 ```
 
@@ -195,7 +204,7 @@ voice_of_customer_pipeline/
 | **Adaptive Query Execution** | AQE enabled for dynamic skew join optimisation | `src/utils/spark_session.py` |
 | **Project-Root Path Injection** | `ConfigLoader` injects `_project_root` so all paths resolve from any working directory | `src/utils/config_loader.py` |
 | **Hybrid Notebook-Library** | Notebook is a clean orchestrator; all logic lives in unit-testable `src/` | Architecture-wide |
-| **CI/CD Pipeline** | Lint (ruff) → Unit Tests (pytest + coverage) → Config Validation on every PR | `.github/workflows/ci.yml` |
+| **CI/CD Pipeline** | Lint (ruff, black) + Type Check (mypy) → Unit Tests (pytest + coverage) → Config Validation on every PR | `.github/workflows/ci.yml` |
 
 
 ---
@@ -393,6 +402,7 @@ See [`docs/data_acquisition.md`](docs/data_acquisition.md) for full instructions
 ### 3. Run Tests
 ```bash
 pytest tests/ -v --cov=src
+mypy            # static type check (config in mypy.ini)
 ```
 
 ### 4. Run the Pipeline
