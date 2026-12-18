@@ -178,19 +178,17 @@ class GoldTransformer(BaseTransformer):
           rolling_90d_sentiment, review_velocity_30d,
           verified_pct, composite_health_score (0.0 → 1.0)
         """
+        # Range windows need a numeric ordering key. Casting a DateType
+        # column to long returns NULL in Spark 3.x, which would make every
+        # row a peer and collapse the window to the whole partition, so
+        # order by days since epoch instead.
+        day_number = F.datediff(F.col("review_date"), F.lit("1970-01-01"))
+
         # Window: per ASIN, ordered by date, 90-day rolling
-        window_90d = (
-            Window.partitionBy("asin")
-            .orderBy(F.col("review_date").cast("long"))
-            .rangeBetween(-90 * 86400, 0)  # 90 days in seconds
-        )
+        window_90d = Window.partitionBy("asin").orderBy(day_number).rangeBetween(-90, 0)
 
         # Window: per ASIN, 30-day rolling for velocity
-        window_30d = (
-            Window.partitionBy("asin")
-            .orderBy(F.col("review_date").cast("long"))
-            .rangeBetween(-30 * 86400, 0)
-        )
+        window_30d = Window.partitionBy("asin").orderBy(day_number).rangeBetween(-30, 0)
 
         # Step 1: ASIN-level base aggregation
         df_base = (
@@ -218,13 +216,19 @@ class GoldTransformer(BaseTransformer):
             F.sum("daily_reviews").over(window_30d),
         )
 
-        # Step 3: Aggregate to ASIN level (latest snapshot per product)
+        # Step 3: Aggregate to ASIN level (latest snapshot per product).
+        # max_by picks the value from the most recent review_date; last()
+        # after a groupBy has no guaranteed row order.
         df_asin = df_windowed.groupBy("asin", "product_title", "product_category").agg(
             F.sum("daily_reviews").alias("total_reviews"),
             F.round(F.avg("daily_avg_rating"), 3).alias("avg_rating"),
             F.round(F.avg("daily_avg_sentiment"), 4).alias("avg_sentiment"),
-            F.round(F.last("rolling_90d_sentiment"), 4).alias("rolling_90d_sentiment"),
-            F.round(F.last("review_velocity_30d"), 0).alias("review_velocity_30d"),
+            F.round(F.max_by("rolling_90d_sentiment", "review_date"), 4).alias(
+                "rolling_90d_sentiment"
+            ),
+            F.round(F.max_by("review_velocity_30d", "review_date"), 0).alias(
+                "review_velocity_30d"
+            ),
             F.round(F.avg("daily_verified_pct"), 4).alias("verified_pct"),
         )
 

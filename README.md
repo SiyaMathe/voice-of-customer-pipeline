@@ -155,14 +155,14 @@ voice_of_customer_pipeline/
 │       ├── spark_session.py          # Config-driven SparkSession factory (-Xss4m fix)
 │       └── logger.py                 # Dual-output audit logger (console + Delta table)
 │
-├── tests/                              # 56 tests
+├── tests/                              # 60 tests
 │   ├── conftest.py                     # Shared Delta-enabled local SparkSession
 │   ├── test_ingestion/
 │   │   ├── test_loader_config.py       # 8 tests: path resolution, salting, contracts
 │   │   └── test_sanitise_columns.py    # 4 tests: snake_case + duplicate column names
 │   ├── test_processing/
 │   │   ├── test_silver_transformer.py  # 12 tests: text norm, features, lineage cols
-│   │   └── test_gold_transformer.py    # 11 tests: daily sentiment, health scores
+│   │   └── test_gold_transformer.py    # 15 tests: daily sentiment, health scores, windows
 │   ├── test_quality/
 │   │   ├── test_validator.py           # 5 tests: pass/fail/warning contract behaviour
 │   │   └── test_quality_report.py      # 7 tests: report aggregation + dispatch

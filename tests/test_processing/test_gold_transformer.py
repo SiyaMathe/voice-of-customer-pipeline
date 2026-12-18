@@ -5,7 +5,7 @@ Unit tests for GoldTransformer aggregations, using a local SparkSession
 and a small synthetic Silver DataFrame.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -198,3 +198,46 @@ def test_transform_returns_both_tables_with_lineage(transformer, silver_df):
         assert row._transformed_by == "GoldTransformer"
         assert row._pipeline_version == "9.9.9"
         assert row._source_file == "data/silver"
+
+
+# ==============================================================
+# Rolling windows
+# ==============================================================
+
+BASE = date(2023, 1, 1)
+
+
+def _single_product(spark, days_and_sentiment):
+    rows = [
+        ("R1", "Rolling", "All Beauty", BASE + timedelta(days=d), 3.0, s, 1, 10)
+        for d, s in days_and_sentiment
+    ]
+    return spark.createDataFrame(rows, SILVER_SCHEMA)
+
+
+def test_rolling_90d_sentiment_excludes_reviews_older_than_90_days(spark, transformer):
+    df = _single_product(spark, [(0, 0.0), (100, 1.0)])
+    (row,) = transformer._build_product_health_scores(df).collect()
+    assert row.avg_sentiment == pytest.approx(0.5)  # all-time
+    assert row.rolling_90d_sentiment == pytest.approx(1.0)  # last 90 days only
+
+
+def test_rolling_90d_sentiment_includes_reviews_within_90_days(spark, transformer):
+    df = _single_product(spark, [(0, 0.0), (90, 1.0)])
+    (row,) = transformer._build_product_health_scores(df).collect()
+    assert row.rolling_90d_sentiment == pytest.approx(0.5)
+
+
+def test_review_velocity_counts_only_last_30_days(spark, transformer):
+    df = _single_product(spark, [(0, 0.5), (10, 0.5), (40, 0.5), (40, 0.5)])
+    (row,) = transformer._build_product_health_scores(df).collect()
+    assert row.total_reviews == 4
+    # Window ending on day 40 covers days 10..40 -> 1 + 2 reviews
+    assert row.review_velocity_30d == 3
+
+
+def test_snapshot_uses_latest_day_regardless_of_input_order(spark, transformer):
+    df = _single_product(spark, [(200, 1.0), (0, 0.0), (100, 0.0)]).repartition(3)
+    (row,) = transformer._build_product_health_scores(df).collect()
+    assert row.rolling_90d_sentiment == pytest.approx(1.0)
+    assert row.review_velocity_30d == 1
