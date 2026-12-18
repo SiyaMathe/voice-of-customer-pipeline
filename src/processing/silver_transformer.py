@@ -43,6 +43,7 @@ from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import IntegerType
+from pyspark.sql.window import Window
 
 from src.base import BaseTransformer
 
@@ -142,6 +143,11 @@ class SilverTransformer(BaseTransformer):
         # Step 5: Select final Silver schema (drop internal columns)
         df_silver = self._select_silver_schema(df_silver)
 
+        # Step 6: One row per merge key. Delta MERGE fails if several source
+        # rows match the same target row, and the raw dataset contains
+        # repeated reviews with the same (asin, user_id, timestamp).
+        df_silver = self._deduplicate_on_merge_keys(df_silver)
+
         return df_silver
 
     def upsert_to_delta(self, spark: SparkSession, df_silver: DataFrame) -> int:
@@ -198,6 +204,27 @@ class SilverTransformer(BaseTransformer):
 
     # ----------------------------------------------------------
     # Transformation Steps (private)
+    # ----------------------------------------------------------
+
+    def _deduplicate_on_merge_keys(self, df: DataFrame) -> DataFrame:
+        """
+        Keep exactly one row per merge key, chosen deterministically.
+
+        Within a key, prefer the row with the most helpful votes, then
+        the longest cleaned text, so repeated runs keep the same row.
+        """
+        window = Window.partitionBy(*self.merge_keys).orderBy(
+            F.col("helpful_vote").desc_nulls_last(),
+            F.length("review_text_clean").desc_nulls_last(),
+            F.col("review_text_clean").asc_nulls_last(),
+        )
+        return (
+            df.withColumn("_row_rank", F.row_number().over(window))
+            .filter(F.col("_row_rank") == 1)
+            .drop("_row_rank")
+        )
+
+    # ----------------------------------------------------------
     # ----------------------------------------------------------
 
     def _normalise_text(self, df: DataFrame) -> DataFrame:
@@ -380,6 +407,8 @@ class SilverTransformer(BaseTransformer):
                 else F.lit(None).cast("string").alias("parent_asin")
             ),
             "user_id",
+            # Original epoch-ms review time: part of the MERGE key
+            "timestamp",
             "rating",
             "review_date",
             "review_text_clean",

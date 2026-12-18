@@ -38,7 +38,7 @@ def sample_config():
         },
         "layers": {
             "silver": {
-                "path": "/tmp/test_silver",
+                "path": "data/test_silver",
                 "format": "delta",
                 "mode": "merge",
                 "merge_keys": ["asin", "user_id", "timestamp"],
@@ -311,3 +311,67 @@ class TestLineageColumns:
         )
         transformed_by = df_silver.select("_transformed_by").first()["_transformed_by"]
         assert transformed_by == "SilverTransformer"
+
+
+# ==============================================================
+# Tests: Merge keys and idempotent upsert
+# ==============================================================
+
+
+def _silver(transformer, reviews_df, metadata_df):
+    return transformer.transform(
+        df_bronze=reviews_df,
+        df_metadata=metadata_df,
+        source_path="test/bronze",
+        ingestion_ts="2024-01-01T00:00:00Z",
+    )
+
+
+class TestMergeKeys:
+
+    def test_silver_schema_contains_all_merge_keys(
+        self, spark, sample_config, sample_reviews_df, sample_metadata_df
+    ):
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(transformer, sample_reviews_df, sample_metadata_df)
+        for key in transformer.merge_keys:
+            assert key in df_silver.columns, f"Merge key missing: {key}"
+
+    def test_duplicate_merge_keys_are_collapsed(
+        self, spark, sample_config, sample_reviews_df, sample_metadata_df
+    ):
+        doubled = sample_reviews_df.unionByName(sample_reviews_df)
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(transformer, doubled, sample_metadata_df)
+        keys = transformer.merge_keys
+        assert df_silver.count() == sample_reviews_df.count()
+        assert df_silver.select(*keys).distinct().count() == df_silver.count()
+
+    def test_dedup_keeps_most_helpful_row(
+        self, spark, sample_config, sample_reviews_df, sample_metadata_df
+    ):
+        more_helpful = sample_reviews_df.filter(F.col("asin") == "B001").withColumn(
+            "helpful_vote", F.lit(99).cast("long")
+        )
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(
+            transformer,
+            sample_reviews_df.unionByName(more_helpful),
+            sample_metadata_df,
+        )
+        (row,) = df_silver.filter(F.col("asin") == "B001").collect()
+        assert row["helpful_vote"] == 99
+
+    def test_upsert_twice_is_idempotent(
+        self, spark, sample_config, sample_reviews_df, sample_metadata_df, tmp_path
+    ):
+        """Second run goes through MERGE INTO and must not add rows."""
+        sample_config["_project_root"] = str(tmp_path)
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(transformer, sample_reviews_df, sample_metadata_df)
+
+        transformer.upsert_to_delta(spark, df_silver)  # create
+        transformer.upsert_to_delta(spark, df_silver)  # merge
+
+        table = spark.read.format("delta").load(transformer.output_path)
+        assert table.count() == sample_reviews_df.count()
