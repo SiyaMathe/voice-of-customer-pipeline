@@ -38,6 +38,8 @@ from typing import Any
 from pyspark.sql import SparkSession
 from pyspark.sql.types import LongType, StringType, StructField, StructType
 
+from src.utils.catalog import register_existing_delta_table
+
 # ==============================================================
 # Module-level Python logger (console + Databricks driver logs)
 # ==============================================================
@@ -248,6 +250,7 @@ class DataAuditLogger:
         try:
             db = self.audit_table.split(".")[0]
             self.spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
+            register_existing_delta_table(self.spark, self.audit_table)
             self._logger.debug("Audit database '%s' ready.", db)
         except Exception as exc:  # noqa: BLE001  # pragma: no cover
             self._logger.warning("Could not create audit database (non-fatal): %s", exc)

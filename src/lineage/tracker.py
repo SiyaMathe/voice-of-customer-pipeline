@@ -44,6 +44,8 @@ from datetime import UTC, datetime
 from pyspark.sql import SparkSession
 from pyspark.sql.types import LongType, StringType, StructField, StructType
 
+from src.utils.catalog import register_existing_delta_table
+
 logger = logging.getLogger("VoC.Lineage")
 
 _LINEAGE_SCHEMA = StructType(
@@ -145,5 +147,6 @@ class LineageTracker:
         try:
             db = self.lineage_table.split(".")[0]
             self.spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
+            register_existing_delta_table(self.spark, self.lineage_table)
         except Exception as exc:  # noqa: BLE001  # pragma: no cover
             logger.warning("Could not create lineage database: %s", exc)
