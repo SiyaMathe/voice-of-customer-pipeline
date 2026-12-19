@@ -61,6 +61,10 @@ class SparkSessionFactory:
         builder = (
             SparkSession.builder.appName(app_name)
             .master("local[*]")
+            # In local mode the driver JVM runs every task. Spark's 1g default
+            # heap runs out during the Silver MERGE INTO on 700K reviews.
+            # Must be set before the JVM starts, so it lives in the builder.
+            .config("spark.driver.memory", spark_cfg.get("local_driver_memory", "4g"))
             # Increase JVM stack size for local mode.
             # Deep Spark query plans (multi-step transformations on 700K+ rows)
             # can cause StackOverflowError in the default 512KB JVM stack.

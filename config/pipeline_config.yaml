@@ -75,6 +75,7 @@ spark:
   broadcast_threshold_mb: 10       # Tables < 10MB auto-broadcast (product_metadata)
   enable_adaptive_query: true      # AQE for dynamic optimisation
   checkpoint_location: "data/checkpoints/"
+  local_driver_memory: "4g"        # Local mode only; Spark's 1g default OOMs on Silver MERGE
   delta_log_retention_days: 30
 
 # ---------------------------------------------------------------
