@@ -63,7 +63,7 @@ class SilverTransformer(BaseTransformer):
     Args:
         config         : Full pipeline config dict.
         batch_id       : UUID for this pipeline run.
-        salt_buckets   : Must match the value used in AmazonReviewsLoader.
+        salt_buckets   : Buckets for the salted join; Silver salts both sides.
     """
 
     def __init__(self, config: dict, batch_id: str) -> None:
@@ -300,19 +300,26 @@ class SilverTransformer(BaseTransformer):
         all N × executors tasks. The metadata side is small (<10MB)
         so exploding it N times and broadcasting still costs little.
 
-        Defensive fallback: if metadata does not contain `asin`
-        (e.g. the download produced only parent_asin and the normalise
-        step didn't catch it), we skip the join entirely and return
-        the reviews with null metadata columns rather than crashing.
+        Join key: metadata keyed by `parent_asin` (Amazon 2023 exports) is
+        joined to the review's `parent_asin`, so variant reviews still find
+        their product; metadata keyed by `asin` is joined on `asin`.
+
+        Defensive fallback: if metadata has neither key, we skip the join
+        and return the reviews with null metadata columns rather than
+        crashing.
         """
         import logging
 
         _log = logging.getLogger("VoC.SilverTransformer")
 
-        # --- Guard: verify asin is present in metadata before attempting join ---
-        if "asin" not in df_metadata.columns:
+        # --- Guard: metadata needs a product key to join on ---
+        if "asin" in df_metadata.columns:
+            meta_key = "asin"
+        elif "parent_asin" in df_metadata.columns:
+            meta_key = "parent_asin"
+        else:
             _log.warning(
-                "⚠️  'asin' not found in metadata columns %s. "
+                "⚠️  No 'asin' or 'parent_asin' in metadata columns %s. "
                 "Skipping broadcast join — metadata columns will be null in Silver.",
                 df_metadata.columns,
             )
@@ -352,17 +359,36 @@ class SilverTransformer(BaseTransformer):
             ),
         )
 
+        # Match the review column with the same meaning as the metadata key.
+        review_key = F.col(meta_key)
+        if meta_key == "parent_asin":
+            review_key = F.coalesce(F.col("parent_asin"), F.col("asin"))
+        df_reviews = df_reviews.withColumn("_meta_key", review_key)
+        df_meta_exploded = df_meta_exploded.withColumnRenamed(meta_key, "_meta_key")
+
+        # Salt the reviews side here, with the same bucket count used to
+        # explode the metadata. Relying on the loader's _salt broke the join:
+        # the loader drew salts from [0, 50) while local mode explodes only
+        # [0, 5), so ~90% of reviews found no metadata. A hash of the review
+        # identity also makes the salt deterministic across re-runs.
+        df_reviews = df_reviews.withColumn(
+            "_salt",
+            F.pmod(
+                F.xxhash64("asin", "user_id", "timestamp"), F.lit(self.salt_buckets)
+            ).cast("int"),
+        )
+
         # Broadcast hint — makes intent explicit in the query plan
         df_meta_broadcast = F.broadcast(df_meta_exploded)
 
-        # Join on composite key (asin, _salt)
+        # Join on composite key (product key, _salt)
         df_enriched = df_reviews.join(
             df_meta_broadcast,
-            on=["asin", "_salt"],
+            on=["_meta_key", "_salt"],
             how="left",
         )
 
-        return df_enriched.drop("_salt")
+        return df_enriched.drop("_meta_key", "_salt")
 
     def _select_silver_schema(self, df: DataFrame) -> DataFrame:
         """

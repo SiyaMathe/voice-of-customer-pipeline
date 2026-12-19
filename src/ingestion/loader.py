@@ -394,7 +394,7 @@ class ProductMetadataLoader(BaseLoader):
         # The Amazon 2023 metadata uses "parent_asin" as the primary product
         # identifier in some category exports. We accept either "asin" or
         # "parent_asin" as the join key and normalise it to "asin" so the
-        # downstream Silver join on ["asin", "_salt"] always works.
+        # downstream Silver join can use whichever key the metadata has.
         keep = [
             "asin",
             "parent_asin",
@@ -412,12 +412,11 @@ class ProductMetadataLoader(BaseLoader):
             )
         pdf = pdf[available].copy()
 
-        # Normalise join key: if only parent_asin present, rename → asin
+        # Keep the metadata's natural key. Amazon 2023 metadata is keyed by
+        # parent_asin; SilverTransformer joins it to the review's parent_asin
+        # (renaming it to asin would match only non-variant reviews).
         if "asin" not in pdf.columns and "parent_asin" in pdf.columns:
-            _log.warning(
-                "'asin' not found in metadata — using 'parent_asin' as join key."
-            )
-            pdf = pdf.rename(columns={"parent_asin": "asin"})
+            _log.info("Metadata keyed by 'parent_asin'.")
         elif "asin" in pdf.columns and "parent_asin" in pdf.columns:
             # Both present — drop parent_asin to avoid column duplication in join
             pdf = pdf.drop(columns=["parent_asin"])

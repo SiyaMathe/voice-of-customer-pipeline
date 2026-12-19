@@ -375,3 +375,48 @@ class TestMergeKeys:
 
         table = spark.read.format("delta").load(transformer.output_path)
         assert table.count() == sample_reviews_df.count()
+
+
+class TestSaltedJoin:
+
+    def test_metadata_joins_whatever_salt_the_loader_assigned(
+        self, spark, sample_config, sample_reviews_df, sample_metadata_df
+    ):
+        """
+        The loader may salt with more buckets than Silver explodes the
+        metadata into (50 vs 5 locally). Every review must still match.
+        """
+        reviews = sample_reviews_df.withColumn("_salt", F.lit(42).cast("long"))
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(transformer, reviews, sample_metadata_df)
+        rows = {r["asin"]: r for r in df_silver.collect()}
+        assert rows["B001"]["product_title"] == "Moisturiser"
+        assert rows["B002"]["product_title"] == "Shampoo"
+        assert rows["B002"]["product_category"] == "Hair Care"
+
+    def test_salted_join_does_not_duplicate_reviews(
+        self, spark, sample_config, sample_reviews_df, sample_metadata_df
+    ):
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(transformer, sample_reviews_df, sample_metadata_df)
+        assert df_silver.count() == sample_reviews_df.count()
+
+    def test_parent_keyed_metadata_matches_variant_reviews(
+        self, spark, sample_config, sample_reviews_df
+    ):
+        """
+        Amazon 2023 metadata is keyed by parent_asin. A review of a variant
+        (asin != parent_asin) must still get its parent product's metadata.
+        """
+        metadata = spark.createDataFrame(
+            [("PB001", "Moisturiser", "All Beauty"), ("PB002", "Shampoo", "Hair")],
+            "parent_asin string, title string, main_category string",
+        )
+        transformer = SilverTransformer(sample_config, batch_id="t")
+        df_silver = _silver(transformer, sample_reviews_df, metadata)
+        rows = {r["asin"]: r for r in df_silver.collect()}
+        # Reviews B001/B002 are variants of parents PB001/PB002
+        assert rows["B001"]["product_title"] == "Moisturiser"
+        assert rows["B002"]["product_title"] == "Shampoo"
+        assert rows["B003"]["product_title"] is None  # PB003 has no metadata
+        assert rows["B001"]["parent_asin"] == "PB001"
