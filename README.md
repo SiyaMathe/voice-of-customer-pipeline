@@ -20,35 +20,39 @@
 ## ✅ Verified Pipeline Run
 
 > This pipeline has been fully executed locally against the real, public McAuley-Lab Amazon Reviews 2023 dataset.  
-> Results below are from batch `03b502b24cee418e80ec6f11cf9bb3d3` — 2026-05-04.
+> Results below are from batch `a2e6abba14fe4847af517640f9357f27` — 2026-12-13.
 
 ```
-Bronze ingested : 701,528 records   (47s)
-Silver upserted : 701,528 records   (52s)  ← idempotent MERGE INTO, 0 duplicates
-Quality gate    : 5/5 checks passed (37s)  ← pipeline halts on any ERROR failure
-Gold (daily)    :   5,170 rows     (143s)  ← daily_sentiment_by_category
-Gold (health)   : 141,973 products         ← product_health_scores
+Bronze ingested : 701,528 records   (48s)
+Silver upserted : 694,252 records   (89s)  ← MERGE INTO on (asin, user_id, timestamp)
+Deduplicated    :   7,276 records          ← repeated reviews in the source data
+Quality gate    : 5/5 checks passed (57s)  ← pipeline halts on any ERROR failure
+Gold (daily)    :   9,436 rows     (223s)  ← daily_sentiment_by_category
+Gold (health)   : 115,709 products         ← product_health_scores
 Quarantine      :       0 records          ← 100% schema-valid data
-Total wall time :    ~9m 42s (single local machine, Spark 3.5.3)
+Metadata match  :    100% of reviews       ← every Silver row has product metadata
+Total wall time :  ~11m 22s for the whole notebook (single local machine, Spark 3.5.3)
 ```
 
-**Audit log — permanently queryable by batch_id:**
+**Idempotency, checked on real data:** Silver has been re-run through `MERGE INTO` four times. Each run inserted 0 rows and updated 694,252, and the table stayed at 694,252 rows with every merge key unique.
+
+**Audit log — queryable by batch_id across sessions:**
 
 | Step | Status | Records | Duration |
 |---|---|---|---|
-| BRONZE_INGEST | SUCCESS | 701,528 | 47s |
-| SILVER_TRANSFORM | SUCCESS | 701,528 | 52s |
-| QUALITY_GATE_SILVER | SUCCESS | — | 37s |
-| GOLD_TRANSFORM | SUCCESS | 147,143 | 109s |
+| BRONZE_INGEST | SUCCESS | 701,528 | 48s |
+| SILVER_TRANSFORM | SUCCESS | 694,252 | 89s |
+| QUALITY_GATE_SILVER | SUCCESS | — | 57s |
+| GOLD_TRANSFORM | SUCCESS | 125,145 | 223s |
 | PIPELINE_END | SUCCESS | — | 0s |
 
 **Lineage graph — 4 hops, fully recorded in `audit.data_lineage`:**
 ```
 raw/amazon_reviews_parquet
-    → bronze/amazon_reviews           [BronzeWriter      | 701,528 → 701,528]
-    → silver/amazon_reviews_cleaned   [SilverTransformer  | 701,528 → 701,528]
-    → gold/daily_sentiment_by_category [GoldTransformer   | 701,528 →   5,170]
-    → gold/product_health_scores       [GoldTransformer   | 701,528 → 141,973]
+    → bronze/amazon_reviews            [BronzeWriter      | 701,528 → 701,528]
+    → silver/amazon_reviews_cleaned    [SilverTransformer | 701,528 → 694,252]
+    → gold/daily_sentiment_by_category [GoldTransformer   | 694,252 →   9,436]
+    → gold/product_health_scores       [GoldTransformer   | 694,252 → 115,709]
 ```
 
 ---
@@ -65,7 +69,7 @@ raw/amazon_reviews_parquet
                     │   Schema-Resilient     │  Runtime type detection:
                     │   AmazonReviewsLoader  │  INT64 rating  → double cast
                     │   + Quarantine Routing │  TIMESTAMP_NTZ → epoch ms
-                    └───────────┬───────────┘  parent_asin   → asin normalise
+                    └───────────┬───────────┘  metadata keyed by parent_asin
                                 │  _source_file · _ingestion_timestamp · _batch_id
                     ┌───────────▼───────────┐
                     │       BRONZE           │  Immutable · Append-only
@@ -81,7 +85,7 @@ raw/amazon_reviews_parquet
               │  └──────────────┬──────────────┘   │  whitespace normalise
               │                 │                   │
               │  ┌─────────────▼──────────────┐   │
-              │  │  Salted Broadcast Join       │   │  Skew mitigation on asin
+              │  │  Salted Broadcast Join       │   │  parent_asin join, salted
               │  │  with Product Metadata       │   │  Adaptive bucket sizing +
               │  └──────────────┬──────────────┘   │  zero-shuffle broadcast
               │                 │                   │
@@ -93,7 +97,7 @@ raw/amazon_reviews_parquet
                                 │  Idempotent MERGE INTO
                     ┌───────────▼───────────┐      (asin + user_id + timestamp)
                     │       SILVER           │  Cleaned · Enriched · Lineage-tagged
-                    │   Delta Lakehouse      │  No duplicates · Exactly-once writes
+                    │   Delta Lakehouse      │  One row per merge key · Re-run safe
                     └───────┬───────┬───────┘
                             │       │
               ┌─────────────▼─┐  ┌─▼──────────────────┐
@@ -105,7 +109,7 @@ raw/amazon_reviews_parquet
                           ┌─────────▼──┐  ┌────▼───────────────┐
                           │GOLD: Daily │  │GOLD: Product       │
                           │Sentiment   │  │Health Scores       │
-                          │5,170 rows  │  │141,973 products    │
+                          │9,436 rows  │  │115,709 products    │
                           └────────────┘  └────────────────────┘
                                 │                    │
                           ┌─────▼────────────────────▼──────┐
@@ -151,22 +155,24 @@ voice_of_customer_pipeline/
 │   ├── lineage/
 │   │   └── tracker.py                # Hop-by-hop lineage graph recorder
 │   └── utils/
+│       ├── catalog.py                # Re-registers audit tables in new sessions
 │       ├── config_loader.py          # YAML loader + _project_root path injection
 │       ├── spark_session.py          # Config-driven SparkSession factory (-Xss4m fix)
 │       └── logger.py                 # Dual-output audit logger (console + Delta table)
 │
-├── tests/                              # 60 tests
+├── tests/                              # 71 tests
 │   ├── conftest.py                     # Shared Delta-enabled local SparkSession
 │   ├── test_ingestion/
 │   │   ├── test_loader_config.py       # 8 tests: path resolution, salting, contracts
 │   │   └── test_sanitise_columns.py    # 4 tests: snake_case + duplicate column names
 │   ├── test_processing/
-│   │   ├── test_silver_transformer.py  # 12 tests: text norm, features, lineage cols
+│   │   ├── test_silver_transformer.py  # 19 tests: text, features, lineage, MERGE, join
 │   │   └── test_gold_transformer.py    # 15 tests: daily sentiment, health scores, windows
 │   ├── test_quality/
 │   │   ├── test_validator.py           # 5 tests: pass/fail/warning contract behaviour
 │   │   └── test_quality_report.py      # 7 tests: report aggregation + dispatch
 │   └── test_utils/
+│       ├── test_catalog.py             # 4 tests: audit tables survive new sessions
 │       └── test_config_loader.py       # 9 tests: config load/validate, path injection
 │
 ├── docs/
@@ -198,7 +204,7 @@ voice_of_customer_pipeline/
 | **Data Quality Contracts** | Pipeline halts on ERROR-severity failures; Gold never sees bad data | `src/quality/validator.py` |
 | **Structured Audit Logging** | Every step written to `audit.job_run_log` Delta table permanently | `src/utils/logger.py` |
 | **Data Lineage Graph** | Full hop-by-hop lineage in `audit.data_lineage` (Purview compatible) | `src/lineage/tracker.py` |
-| **Delta Time Travel** | Bronze version history queryable; `versionAsOf=0` confirmed working | `notebooks/01_voc_pipeline_main.ipynb` |
+| **Delta Time Travel** | Bronze compared before and after each run via `versionAsOf` | `notebooks/01_voc_pipeline_main.ipynb` |
 | **Window Function Aggregations** | 90d rolling sentiment + 30d review velocity without full groupBy shuffle | `src/processing/gold_transformer.py` |
 | **Partition Tuning** | `shuffle_partitions=400` for ~128MB/partition at 700K+ records | `config/pipeline_config.yaml` |
 | **Adaptive Query Execution** | AQE enabled for dynamic skew join optimisation | `src/utils/spark_session.py` |
@@ -264,10 +270,10 @@ df = spark.createDataFrame(pdf)
 
 **Root cause:** The All_Beauty metadata export uses `parent_asin` as its primary product identifier, not `asin`. The column the Silver join depended on did not exist after loading.
 
-**Fix:** Runtime join key normalisation. If only `parent_asin` exists, rename it to `asin`. If `asin` is still missing after all normalisation attempts, skip the join entirely and fill metadata columns with nulls rather than crashing.
+**Fix:** Join on the metadata's natural key. Metadata keyed by `parent_asin` is joined to each review's `parent_asin`, so reviews of product variants still find their product (see Bug 14). If the metadata has neither key, the join is skipped and metadata columns are filled with nulls rather than crashing.
 ```python
-if "asin" not in pdf.columns and "parent_asin" in pdf.columns:
-    pdf = pdf.rename(columns={"parent_asin": "asin"})
+meta_key = "asin" if "asin" in df_metadata.columns else "parent_asin"
+df_reviews = df_reviews.withColumn("_meta_key", F.col(meta_key))
 ```
 
 ---
@@ -351,25 +357,85 @@ config["_project_root"] = str(config_path.resolve().parent.parent)
 
 ---
 
+### Bug 10 — Rolling windows silently covered all time
+**Symptom:** `rolling_90d_sentiment` equalled the all-time average and `review_velocity_30d` equalled the all-time review count.
+
+**Root cause:** The windows ordered by `review_date.cast("long")`. Casting a `DateType` to long returns NULL in Spark 3.x, so every row was a peer and each "90-day" window covered the whole partition. The snapshot then used `last()` after a `groupBy`, which has no guaranteed order.
+
+**Fix:** Order by days since epoch with day-based ranges, and take the snapshot with `max_by(..., review_date)`.
+```python
+day_number = F.datediff(F.col("review_date"), F.lit("1970-01-01"))
+Window.partitionBy("asin").orderBy(day_number).rangeBetween(-90, 0)
+```
+
+---
+
+### Bug 11 — `MERGE INTO` failed on every re-run
+**Error:** `[DELTA_MERGE_UNRESOLVED_EXPRESSION] Cannot resolve target.timestamp in search condition`
+
+**Root cause:** `timestamp` is a MERGE key but was dropped from the Silver schema. The first run never merges (it creates the table), so the bug only appeared on the second run. The source also repeats 7,276 reviews under the same `(asin, user_id, timestamp)`, which would make MERGE fail on multiple source matches.
+
+**Fix:** Keep `timestamp` in Silver and keep one row per merge key, chosen deterministically (most helpful votes first). A unit test now runs the upsert twice against a temporary Delta table.
+
+---
+
+### Bug 12 — Audit log stopped recording after the first session
+**Symptom:** `audit.job_run_log` held rows only from the very first run; later runs logged nothing, with no error.
+
+**Root cause:** Spark's local in-memory catalog forgets table definitions when a session ends, but the Delta files stay in the warehouse. The next `saveAsTable(mode="append")` refuses to create a table over a non-empty location, and audit writes are deliberately non-fatal, so the failure was swallowed.
+
+**Fix:** When the audit logger and lineage tracker start, re-register any warehouse Delta table the catalog has forgotten (`CREATE TABLE ... USING DELTA LOCATION`).
+
+---
+
+### Bug 13 — `OutOfMemoryError` during Silver `MERGE INTO`
+**Error:** `java.lang.OutOfMemoryError: Java heap space`
+
+**Root cause:** In local mode every task runs inside the driver JVM, which defaults to a 1g heap.
+
+**Fix:** `spark.driver.memory` is set from `spark.local_driver_memory` (default `4g`) in the SparkSession builder, the only place it takes effect because it must be set before the JVM starts.
+
+---
+
+### Bug 14 — 90.9% of Silver rows had no product metadata
+**Symptom:** Product titles and categories were NULL for 630,788 of 694,252 Silver rows, and the same product appeared twice in Gold, once with metadata and once without.
+
+**Root cause:** Two problems in the salted join. The loader salted reviews from `[0, 50)` while local mode exploded metadata into only `[0, 5)`, so most salts never matched. And the metadata (keyed by `parent_asin`) was matched against each review's own `asin`, missing every review of a product variant.
+
+**Fix:** Silver salts the reviews itself with the same bucket count it uses for the metadata, from a hash of the review identity, and joins `parent_asin` to `parent_asin`. Every Silver row now has product metadata.
+
+---
+
+### Bug 15 — Time travel to version 0 stopped working
+**Error:** `Cannot time travel Delta table to version 0. Available versions: [10, 12]`
+
+**Root cause:** Delta removes log entries older than `delta.logRetentionDuration` (30 days), so the oldest reachable version moves forward over time. The demo assumed version 0 would always exist.
+
+**Fix:** The demo compares Bronze before and after the current run, using the version just before this run's write.
+
+---
+
 ## 📊 Verified Gold Layer Output (Actual Run)
 
 > **How `sentiment_score` is derived:** the star rating rescaled to 0–1, `(rating − 1) / 4`. The review text is cleaned at scale in Silver (HTML stripped, lowercased, whitespace normalised with native Spark functions), so a text-based sentiment model can replace this score as a next step.
 
-### `gold/daily_sentiment_by_category` — 5,170 rows
+### `gold/daily_sentiment_by_category` — 9,436 rows
+Two categories come from the product metadata: **All Beauty** (687,165 reviews over 6,562 days) and **Premium Beauty** (7,087 reviews over 2,874 days). The busiest days:
+
 | review_date | product_category | total_reviews | avg_sentiment | avg_rating | verified_review_pct | positive_review_pct |
 |---|---|---|---|---|---|---|
-| 2023-09-06 | All Beauty | 1 | 1.0000 | 5.0 | 1.0 | 1.0 |
-| 2023-08-29 | All Beauty | 2 | 0.8750 | 4.5 | 1.0 | 1.0 |
-| 2023-08-16 | All Beauty | 2 | 0.0000 | 1.0 | 0.5 | 0.0 |
+| 2021-03-01 | All Beauty | 512 | 0.7085 | 3.83 | 0.9336 | 0.6836 |
+| 2020-08-18 | All Beauty | 508 | 0.7598 | 4.04 | 0.9016 | 0.7441 |
+| 2021-02-24 | All Beauty | 506 | 0.7372 | 3.95 | 0.9289 | 0.7174 |
 
-### `gold/product_health_scores` — 141,973 products
-| asin | product_title | total_reviews | avg_rating | composite_health_score |
-|---|---|---|---|---|
-| B01N47XMWS | 1.5" Heart Shape Kraft Paper Thank You cards | 19 | 5.0 | 0.9681 |
-| B07P6TN5RF | NEWTGAN 20 PCS Mouse Ears for Birthday Party | 18 | 5.0 | 0.9632 |
-| B07C97XHJH | Unicorn Hair Ties and Bracelet Party Favours | 9 | 5.0 | 0.9606 |
+### `gold/product_health_scores` — 115,709 products
+| asin | product_title | total_reviews | avg_rating | rolling_90d_sentiment | composite_health_score |
+|---|---|---|---|---|---|
+| B0B3Y5ST1C | irreshine Crystal Hair Eraser for Hair Removal | 19 | 4.97 | 0.9924 | 0.9381 |
+| B0CB2Y66H2 | Zydeco Chop Chop Cajun Seasoning Base, 8 Ounce Resealable Bags | 10 | 5.0 | 1.0 | 0.9347 |
+| B07STDZ44B | FOXIVO FreshFace Makeup Remover Cloth - 5 Piece | 11 | 5.0 | 1.0 | 0.9301 |
 
-> **Note on NULL product titles:** Two top-5 entries show NULL metadata. These ASINs exist in the reviews dataset but have no corresponding entry in the All_Beauty metadata Parquet, which uses `parent_asin` as its primary key and covers only a subset of child variant ASINs. The left join correctly preserves all 701,528 review records and fills metadata columns with NULL where no match exists. In production, these would be enriched via the Amazon Product Advertising API or a complete metadata feed.
+Product titles are shortened. Every product in the table has metadata.
 
 ---
 
@@ -435,9 +501,11 @@ spark.table("audit.data_lineage") \
     .show()
 
 # Time travel: what did Bronze look like before the last run?
-spark.read.format("delta").option("versionAsOf", 0) \
-    .load("data/lakehouse/bronze/amazon_reviews") \
-    .show(5)
+history = DeltaTable.forPath(spark, bronze_path).history()
+last_write = history.filter("operation = 'WRITE'").agg({"version": "max"}).first()[0]
+spark.read.format("delta").option("versionAsOf", last_write - 1) \
+    .load(bronze_path) \
+    .count()
 ```
 
 ---
